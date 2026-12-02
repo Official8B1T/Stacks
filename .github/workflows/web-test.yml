@@ -84,14 +84,17 @@ jobs:
       # alerts, a healthy check after an alert recovers.
       - name: Monitor alerts on the second failure, not the first
         run: |
-          m="php web/monitor/monitor.php web/monitor/tests/weby.json state.json"
+          m="php web/monitor/monitor.php web/monitor/tests/sites.json state.json"
           fail=0
           rm -f state.json
 
-          # site list from the environment (production source) must work and fail closed
-          WEBY_JSON="$(cat web/monitor/tests/weby.json)" php web/monitor/monitor.php env env-state.json > out.txt 2>&1 || true
-          grep -q '^OK healthy' out.txt || { echo "FAIL  env site list not read"; cat out.txt; fail=1; }
-          WEBY_JSON= php web/monitor/monitor.php env env-state.json > out.txt 2>&1 && { echo "FAIL  empty WEBY_JSON must exit non-zero"; fail=1; } || true
+          # site list from the environment (production source) must work and fail closed;
+          # WEBY_JSON is the pre-rename secret, read until SITES_JSON replaces it
+          SITES_JSON="$(cat web/monitor/tests/sites.json)" WEBY_JSON='not json' php web/monitor/monitor.php env env-state.json > out.txt 2>&1 || true
+          grep -q '^OK healthy' out.txt || { echo "FAIL  env site list (SITES_JSON) not read"; cat out.txt; fail=1; }
+          SITES_JSON= WEBY_JSON="$(cat web/monitor/tests/sites.json)" php web/monitor/monitor.php env env-state.json > out.txt 2>&1 || true
+          grep -q '^OK healthy' out.txt || { echo "FAIL  env site list (WEBY_JSON) not read"; cat out.txt; fail=1; }
+          SITES_JSON= WEBY_JSON= php web/monitor/monitor.php env env-state.json > out.txt 2>&1 && { echo "FAIL  empty site list must exit non-zero"; fail=1; } || true
 
           verdicts() { grep -oE '^(OK|FAIL|ALERT|RECOVER) [^ ]+' out.txt | tr '\n' ' ' | sed 's/ $//'; }
           step() {
@@ -110,34 +113,52 @@ jobs:
           step "OK healthy ALERT no-dns ALERT refused" 2
 
           # the broken sites come back: point them at the healthy URL
-          sed -i 's#https://stacks-monitor-test.invalid/#https://example.com/#; s#https://127.0.0.1:9/#https://example.com/#' web/monitor/tests/weby.json
+          sed -i 's#https://stacks-monitor-test.invalid/#https://example.com/#; s#https://127.0.0.1:9/#https://example.com/#' web/monitor/tests/sites.json
           step "OK healthy RECOVER no-dns RECOVER refused" 3
           step "OK healthy OK no-dns OK refused" 4
 
           exit $fail
 
-      # A fake site answers /zdravi-<case> like site/plugins/zdravi in each
-      # state; only the healthy one may pass, a wrong token must fail and a
+      # A fake site answers /health-<case> like the site's health plugin and
+      # /zdravi-<case> like the pre-rename one (beat "beh", header X-Zdravi),
+      # each with its own token. Every state is judged in both shapes; only the
+      # healthy one may pass, a token one plugin does not know must fail, and a
       # missing token must stop the monitor instead of passing silently.
       - name: Health check tells every server state apart
         run: |
-          php -S 127.0.0.1:8902 web/monitor/tests/zdravi.php > /dev/null 2>&1 &
+          php -S 127.0.0.1:8902 web/monitor/tests/health.php > /dev/null 2>&1 &
           curl -sSf -o /dev/null --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:8902/
-          m="php web/monitor/monitor.php web/monitor/tests/zdravi.json st.json"
+          m="php web/monitor/monitor.php web/monitor/tests/health.json st.json"
           verdicts() { grep -oE '^(OK|FAIL|ALERT|RECOVER) [^ ]+' out.txt | tr '\n' ' ' | sed 's/ $//'; }
           fail=0
 
-          rm -f st.json; ZDRAVI_TOKEN=test-token $m > out.txt 2>&1 || { echo "FAIL  monitor exited"; cat out.txt; fail=1; }
-          want="OK zdravy FAIL stary-tep FAIL chyba FAIL rozjeta FAIL bez-tepu FAIL plny-disk FAIL bez-pluginu"
-          [ "$(verdicts)" = "$want" ] && echo "ok    every state → [$want]" || { echo "FAIL  got [$(verdicts)]"; cat out.txt; fail=1; }
-          for reason in "cron v /etc/cron.d neběží" "skončil kódem 1" "nestojí na ověřené větvi" "nezapsal tep" "zbývá 4.2 %" "vrací 404"; do
-            grep -q "$reason" out.txt || { echo "FAIL  reason missing: $reason"; fail=1; }
-          done
+          new="OK healthy FAIL stale-beat FAIL failed FAIL diverged FAIL no-beat FAIL disk-full FAIL no-plugin"
+          old="OK old-healthy FAIL old-stale-beat FAIL old-failed FAIL old-diverged FAIL old-no-beat FAIL old-disk-full FAIL old-no-plugin"
+          new_off=${new/OK /FAIL }
+          old_off=${old/OK /FAIL }
 
-          rm -f st.json; ZDRAVI_TOKEN=wrong $m > out.txt 2>&1
-          grep -q "^FAIL zdravy" out.txt && echo "ok    wrong token fails" || { echo "FAIL  wrong token passed"; fail=1; }
+          # check <what> <expected verdicts> [VAR=value]… — tokens only from the arguments
+          check() {
+            what=$1; want=$2; shift 2
+            rm -f st.json; env -u HEALTH_TOKEN -u ZDRAVI_TOKEN "$@" $m > out.txt 2>&1 || { echo "FAIL  $what: monitor exited"; cat out.txt; fail=1; }
+            if [ "$(verdicts)" = "$want" ]; then echo "ok    $what → [$want]"; else echo "FAIL  $what: got [$(verdicts)], expected [$want]"; cat out.txt; fail=1; fi
+          }
+          reasons() {
+            # each reason carries the beat's own values, so every key of both shapes is read
+            for reason in "cron v /etc/cron.d neběží" "skončil kódem 1: composer install selhal" "nestojí na ověřené větvi nasazeno (HEAD aaaaaaa, nasazeno bbbbbbb)" "nezapsal tep" "zbývá 4.2 %" "vrací 404"; do
+              grep -q "$reason" out.txt || { echo "FAIL  $1: reason missing: $reason"; fail=1; }
+            done
+          }
 
-          if ZDRAVI_TOKEN= $m > out.txt 2>&1; then echo "FAIL  missing token passed"; fail=1; else echo "ok    missing token stops the monitor"; fi
+          # today's secret and plugin: every state in the "beh" shape; the new plugin refuses the old token
+          check "old token" "$new_off $old" ZDRAVI_TOKEN=old-token; reasons "old token"
+          # new token, old header = FAIL: the old plugin must not accept it
+          check "new token" "$new $old_off" HEALTH_TOKEN=new-token; reasons "new token"
+          check "both set, HEALTH_TOKEN wins" "$new $old_off" HEALTH_TOKEN=new-token ZDRAVI_TOKEN=old-token
+          check "wrong token" "$new_off $old_off" HEALTH_TOKEN=wrong
+
+          rm -f st.json
+          if env -u HEALTH_TOKEN -u ZDRAVI_TOKEN $m > out.txt 2>&1; then echo "FAIL  missing token passed"; fail=1; else echo "ok    missing token stops the monitor"; fi
 
           exit $fail
 

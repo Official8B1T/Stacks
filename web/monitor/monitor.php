@@ -6,14 +6,16 @@
 // ─────────────────────────────────────────────────────
 
 // Usage: php monitor.php <sites.json|env> <state.json> [--act]
-// "env" reads the site list (same JSON) from the variable WEBY_JSON, so the list
-// can live in a secret; locally use a gitignored weby.json (see weby.example.json).
+// "env" reads the site list (same JSON) from the variable SITES_JSON, so the list
+// can live in a secret; locally use a gitignored sites.json (see sites.example.json).
 // Prints OK / FAIL / ALERT / RECOVER per site and rewrites state.json.
 // --act (needs GH_TOKEN with Issues read/write on every site repo): opens one
 // issue per outage in the site's repo, closes it with the duration on recovery.
-// A site with "zdravi" (path) is also asked how it is, with env ZDRAVI_TOKEN:
-// a stale or failed aktualizace.sh, a server off `nasazeno` or a full disk
-// count as a failed check like an outage does.
+// A site with "health" (path) is also asked how it is, with env HEALTH_TOKEN:
+// a stale or failed aktualizace.sh, a server off the deployed branch or a full
+// disk count as a failed check like an outage does.
+// NOTE · until every site and secret is renamed, the pre-rename names still
+//        work: WEBY_JSON, ZDRAVI_TOKEN, field "zdravi", header X-Zdravi, beat "beh".
 // NOTE · a site that is down does not fail this run: the alert is the issue.
 //        The run fails only when the monitor itself cannot do its job.
 
@@ -21,13 +23,13 @@ date_default_timezone_set('Europe/Prague');
 
 const ALERT_AFTER = 2;     // consecutive failed checks before an issue
 const CERT_WARN_DAYS = 14; // Let's Encrypt renews at 30 days left, 14 means renewal failed
-const LABEL = 'vypadek';
-const ZDRAVI_MAX_HOURS = 2; // aktualizace.sh runs hourly; one missed run is noise, two are a broken cron
-const ZDRAVI_MIN_DISK = 10; // % free
+const LABEL = 'outage';
+const HEALTH_MAX_HOURS = 2; // aktualizace.sh runs hourly; one missed run is noise, two are a broken cron
+const HEALTH_MIN_DISK = 10; // % free
 
 [$self, $sitesFile, $stateFile] = $argv + [null, '', ''];
 $act = in_array('--act', $argv, true);
-$sites = json_decode($sitesFile === 'env' ? (string) getenv('WEBY_JSON') : (string) @file_get_contents($sitesFile), true);
+$sites = json_decode($sitesFile === 'env' ? (string) (getenv('SITES_JSON') ?: getenv('WEBY_JSON')) : (string) @file_get_contents($sitesFile), true);
 if (!is_array($sites) || $stateFile === '') {
     fwrite(STDERR, "usage: php monitor.php <sites.json|env> <state.json> [--act]\n");
     exit(2);
@@ -107,11 +109,11 @@ function check(string $url): array
     return $p;
 }
 
-// What the server says about itself (site/plugins/zdravi + aktualizace.sh),
+// What the server says about itself (site health plugin + aktualizace.sh),
 // the part an outside probe cannot see; same plain-Czech list as check().
-function checkZdravi(string $url, string $token): array
+function checkHealth(string $url, string $token): array
 {
-    $r = fetch($url, ['X-Zdravi: ' . $token]);
+    $r = fetch($url, ['X-Health-Token: ' . $token, 'X-Zdravi: ' . $token]);
     if ($r['errno'] !== 0 || $r['code'] !== 200) {
         return ["Zdraví $url vrací " . ($r['errno'] ? "chybu curl {$r['errno']}" : $r['code'])
             . ' · plugin zdravi chybí, nebo ZDRAVI_TOKEN nesedí s webstack.zdraviHash v config.php'];
@@ -121,26 +123,35 @@ function checkZdravi(string $url, string $token): array
         return ["Zdraví $url nevrací JSON · plugin zdravi"];
     }
 
-    $p = [];
-    $beh = $d['beh'] ?? null;
-    if (!is_array($beh)) {
-        $p[] = 'aktualizace.sh ještě nezapsal tep (site/logs/zdravi.json chybí) · cron ho nespouští, nebo je na serveru stará verze skriptu';
-    } else {
-        $ts = strtotime((string) ($beh['cas'] ?? ''));
-        $hodin = $ts ? (time() - $ts) / 3600 : INF;
-        if ($hodin > ZDRAVI_MAX_HOURS) {
-            $p[] = 'aktualizace.sh naposledy běžel ' . ($ts ? 'před ' . round($hodin, 1) . ' h (' . date('j. n. H:i', $ts) . ')' : 'nikdy') . ' · cron v /etc/cron.d neběží';
-        }
-        if (($beh['kod'] ?? 0) !== 0) {
-            $p[] = "aktualizace.sh skončil kódem {$beh['kod']}: " . ($beh['chyba'] ?: '?') . ' · site/logs/aktualizace.log na serveru';
-        } elseif (($beh['chyba'] ?? '') !== '') {
-            $p[] = "aktualizace.sh hlásí: {$beh['chyba']} · site/logs/aktualizace.log na serveru";
-        }
-        if (($beh['aktualni'] ?? false) !== true) {
-            $p[] = 'Server nestojí na ověřené větvi nasazeno (HEAD ' . substr((string) ($beh['head'] ?? ''), 0, 7) . ', nasazeno ' . substr((string) ($beh['cil'] ?? ''), 0, 7) . ') · rozjetá historie, vyřešit ručně na serveru';
+    // the pre-rename beat {beh: {cas, kod, chyba, cil, aktualni}} read as {run: {…}}
+    $run = $d['run'] ?? null;
+    if (!is_array($run) && is_array($d['beh'] ?? null)) {
+        $keys = ['cas' => 'time', 'kod' => 'code', 'chyba' => 'error', 'cil' => 'target', 'aktualni' => 'current'];
+        $run = [];
+        foreach ($d['beh'] as $k => $v) {
+            $run[$keys[$k] ?? $k] = $v;
         }
     }
-    if (isset($d['disk']) && is_numeric($d['disk']) && $d['disk'] < ZDRAVI_MIN_DISK) {
+
+    $p = [];
+    if (!is_array($run)) {
+        $p[] = 'aktualizace.sh ještě nezapsal tep (site/logs/zdravi.json chybí) · cron ho nespouští, nebo je na serveru stará verze skriptu';
+    } else {
+        $ts = strtotime((string) ($run['time'] ?? ''));
+        $hours = $ts ? (time() - $ts) / 3600 : INF;
+        if ($hours > HEALTH_MAX_HOURS) {
+            $p[] = 'aktualizace.sh naposledy běžel ' . ($ts ? 'před ' . round($hours, 1) . ' h (' . date('j. n. H:i', $ts) . ')' : 'nikdy') . ' · cron v /etc/cron.d neběží';
+        }
+        if (($run['code'] ?? 0) !== 0) {
+            $p[] = "aktualizace.sh skončil kódem {$run['code']}: " . ($run['error'] ?: '?') . ' · site/logs/aktualizace.log na serveru';
+        } elseif (($run['error'] ?? '') !== '') {
+            $p[] = "aktualizace.sh hlásí: {$run['error']} · site/logs/aktualizace.log na serveru";
+        }
+        if (($run['current'] ?? false) !== true) {
+            $p[] = 'Server nestojí na ověřené větvi nasazeno (HEAD ' . substr((string) ($run['head'] ?? ''), 0, 7) . ', nasazeno ' . substr((string) ($run['target'] ?? ''), 0, 7) . ') · rozjetá historie, vyřešit ručně na serveru';
+        }
+    }
+    if (isset($d['disk']) && is_numeric($d['disk']) && $d['disk'] < HEALTH_MIN_DISK) {
         $p[] = "Na disku serveru zbývá {$d['disk']} % · web brzy přestane zapisovat (relace, cache, objednávky)";
     }
     return $p;
@@ -183,9 +194,10 @@ if ($act) {
 }
 
 // a site that asks for a health check without the token would never alert
-$token = (string) getenv('ZDRAVI_TOKEN');
-if ($token === '' && array_filter(array_column($sites, 'zdravi'))) {
-    echo "::error title=Web monitor::ZDRAVI_TOKEN is not set, health checks cannot run\n";
+$token = (string) (getenv('HEALTH_TOKEN') ?: getenv('ZDRAVI_TOKEN'));
+$healthPath = fn (array $s): string => (string) ($s['health'] ?? $s['zdravi'] ?? '');
+if ($token === '' && array_filter(array_map($healthPath, $sites))) {
+    echo "::error title=Web monitor::HEALTH_TOKEN is not set, health checks cannot run\n";
     exit(1);
 }
 
@@ -193,8 +205,8 @@ foreach ($sites as $s) {
     $web = $s['web'];
     $problems = check($s['url']);
     // only a site that answers can say how it is
-    if (!$problems && !empty($s['zdravi'])) {
-        $problems = checkZdravi(rtrim($s['url'], '/') . '/' . $s['zdravi'], $token);
+    if (!$problems && $healthPath($s) !== '') {
+        $problems = checkHealth(rtrim($s['url'], '/') . '/' . $healthPath($s), $token);
     }
     $prev = $state[$web] ?? ['fails' => 0, 'since' => null];
 
