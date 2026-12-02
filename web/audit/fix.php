@@ -15,7 +15,7 @@
 
 require __DIR__ . '/findings.php';
 
-const BRANCH = 'stacks/audit-oprava';
+const BRANCH = 'stacks/audit-fix';
 const LABEL = 'audit';
 
 $dir = $argv[1] ?? '';

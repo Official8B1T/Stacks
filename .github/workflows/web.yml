@@ -46,7 +46,7 @@ permissions:
   contents: read
 
 jobs:
-  kontrola:
+  check:
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -71,7 +71,7 @@ jobs:
 
       # The base is what this change is compared against. On main, schedule and
       # manual runs compare main with itself: what is known there is the job of
-      # `oprava` below (fix PR or issue), not a reason to fail every night.
+      # `fix` below (fix PR or issue), not a reason to fail every night.
       # Any other branch run by hand is compared with main.
       - name: Base for the audit
         id: base
@@ -147,7 +147,8 @@ jobs:
           expect /robots.txt 200
           expect /panel 302
           expect /this-url-never-existed 404 # proves a broken site cannot pass
-          expect /zdravi 404 # health answers only the monitor's token (site/plugins/zdravi)
+          expect /health 404 # answers only the monitor's token (site plugin health)
+          expect /zdravi 404 # its pre-rename path (site/plugins/zdravi)
           if [ "$errors" -gt 0 ]; then
             echo "---- server.log ----"; cat server.log; exit 1
           fi
@@ -204,8 +205,8 @@ jobs:
   # Official pattern (GitHub docs, "Automating Dependabot with GitHub Actions").
   # update-type is the highest change in the PR, so grouped PRs work too;
   # the former title parser could not read them (a client site PR #1, 2026-11-02).
-  slouceni:
-    needs: kontrola
+  merge:
+    needs: check
     if: github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' && github.actor == 'dependabot[bot]'
     runs-on: ubuntu-latest
     permissions:
@@ -231,10 +232,10 @@ jobs:
               gh pr comment "$PR_URL" --body "Kontrola prošla, ale tohle je **${UPDATE_TYPE#version-update:}** — sama se neslučuje. Projdi poznámky k vydání a slouč ručně, nebo PR zavři." ;;
           esac
 
-  # Nightly on main: what an update fixes becomes a PR on stacks/audit-oprava,
+  # Nightly on main: what an update fixes becomes a PR on stacks/audit-fix,
   # what it cannot fix becomes one issue per advisory (closed once it is gone).
-  oprava:
-    needs: kontrola
+  fix:
+    needs: check
     if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref_name == 'main'
     runs-on: ubuntu-latest
     permissions:
@@ -260,10 +261,11 @@ jobs:
           caller-workflow: ${{ github.workflow_ref }}
 
   # The fix PR's check runs by workflow_dispatch on its branch (a PR opened
-  # with GITHUB_TOKEN gets no run of its own); once `kontrola` passed there, merge.
-  slouceni-opravy:
-    needs: kontrola
-    if: github.event_name == 'workflow_dispatch' && github.ref_name == 'stacks/audit-oprava'
+  # with GITHUB_TOKEN gets no run of its own); once `check` passed there, merge.
+  # NOTE · stacks/audit-oprava is the pre-rename branch, kept so a PR left on it still merges.
+  merge-fix:
+    needs: check
+    if: github.event_name == 'workflow_dispatch' && (github.ref_name == 'stacks/audit-fix' || github.ref_name == 'stacks/audit-oprava')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -273,8 +275,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          pr=$(gh pr list --repo "$GITHUB_REPOSITORY" --head stacks/audit-oprava --state open --json number --jq '.[0].number // empty')
-          if [ -z "$pr" ]; then echo "No open PR for stacks/audit-oprava, nothing to merge."; exit 0; fi
+          pr=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$GITHUB_REF_NAME" --state open --json number --jq '.[0].number // empty')
+          if [ -z "$pr" ]; then echo "No open PR for $GITHUB_REF_NAME, nothing to merge."; exit 0; fi
           files=$(gh pr diff "$pr" --repo "$GITHUB_REPOSITORY" --name-only)
           echo "PR #$pr changes: $files"
           # WARN · anyone with write access can dispatch on this branch; only a lock-only diff may merge unattended
@@ -284,28 +286,30 @@ jobs:
           gh pr merge "$pr" --repo "$GITHUB_REPOSITORY" --squash --delete-branch
 
   # Shift-left: the server gets only what this gate passed. Moves branch
-  # `nasazeno` (the target of the server's hourly catch-up in aktualizace.sh)
-  # to the checked commit, then asks the server to pull right away.
+  # `deployed` (the target of the server's hourly catch-up) to the checked
+  # commit, then asks the server to pull right away.
+  # NOTE · `nasazeno`, the pre-rename target aktualizace.sh still reads, moves
+  #        with it until every server reads `deployed`.
   # Replaces the push webhook, which deployed before any check ran.
   # NOTE · a merge made here with GITHUB_TOKEN starts no run of its own, so
   #        the merge jobs are deployed from this run.
   # NOTE · Dependabot runs see only Dependabot secrets: the site sets both
   #        secrets for Actions AND for Dependabot.
-  nasazeni:
-    needs: [kontrola, slouceni, slouceni-opravy]
+  deploy:
+    needs: [check, merge, merge-fix]
     if: >-
-      always() && needs.kontrola.result == 'success' && (
+      always() && needs.check.result == 'success' && (
         (github.ref_name == 'main' && contains(fromJSON('["push","workflow_dispatch","schedule"]'), github.event_name))
-        || needs.slouceni.result == 'success' || needs.slouceni-opravy.result == 'success')
+        || needs.merge.result == 'success' || needs.merge-fix.result == 'success')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     concurrency:
-      group: nasazeni-${{ github.repository }}
+      group: deploy-${{ github.repository }}
       cancel-in-progress: false # never drop a deploy, queue it
     permissions:
-      contents: write # move branch nasazeno
+      contents: write # move branches deployed and nasazeno
     steps:
-      - name: Move nasazeno, pull on the server
+      - name: Move deployed, pull on the server
         env:
           GH_TOKEN: ${{ github.token }}
           DEPLOY_URL: ${{ secrets.DEPLOY_URL }}
@@ -315,8 +319,8 @@ jobs:
         run: |
           repo="repos/$GITHUB_REPOSITORY"
           if [ -z "$DEPLOY_URL" ] || [ -z "$DEPLOY_SECRET" ]; then
-            # fail closed once the site switched over (branch exists), stay quiet before
-            if gh api "$repo/git/ref/heads/nasazeno" --silent 2>/dev/null; then
+            # fail closed once the site switched over (either branch exists), stay quiet before
+            if gh api "$repo/git/ref/heads/deployed" --silent 2>/dev/null || gh api "$repo/git/ref/heads/nasazeno" --silent 2>/dev/null; then
               echo "::error::DEPLOY_URL or DEPLOY_SECRET missing for this run (Dependabot runs need them as Dependabot secrets too)"; exit 1
             fi
             echo "::notice::no deploy secrets, this site still deploys by push webhook"; exit 0
@@ -329,24 +333,26 @@ jobs:
           fi
 
           # force=false: only a fast-forward moves it, a rewritten main fails here instead of deploying
-          if gh api "$repo/git/ref/heads/nasazeno" --silent 2>/dev/null; then
-            gh api -X PATCH "$repo/git/refs/heads/nasazeno" -f sha="$main" -F force=false --silent
-          else
-            gh api -X POST "$repo/git/refs" -f ref=refs/heads/nasazeno -f sha="$main" --silent
-          fi
-          echo "nasazeno -> ${main:0:7}"
+          for branch in deployed nasazeno; do
+            if gh api "$repo/git/ref/heads/$branch" --silent 2>/dev/null; then
+              gh api -X PATCH "$repo/git/refs/heads/$branch" -f sha="$main" -F force=false --silent
+            else
+              gh api -X POST "$repo/git/refs" -f ref="refs/heads/$branch" -f sha="$main" --silent
+            fi
+            echo "$branch -> ${main:0:7}"
+          done
 
           # the plugin answers a wrong secret with HTTP 200 and status "forbidden", so judge the body
           body=$(curl -sS --fail-with-body --max-time 120 --retry 3 --retry-all-errors --retry-delay 20                    -X POST --data-urlencode "secret=$DEPLOY_SECRET" "$DEPLOY_URL") || true
           echo "server: $body"
           case "$body" in
             *'"status":"ok"'*) ;;
-            *) echo "::error::the server did not confirm the pull; nasazeno is moved, aktualizace.sh catches up within the hour"; exit 1 ;;
+            *) echo "::error::the server did not confirm the pull; deployed and nasazeno are moved, aktualizace.sh catches up within the hour"; exit 1 ;;
           esac
 
   # GitHub's failure e-mail says only "All jobs have failed"; this one says what.
-  hlaseni:
-    needs: [kontrola, slouceni, oprava, slouceni-opravy, nasazeni]
+  report:
+    needs: [check, merge, fix, merge-fix, deploy]
     if: always()
     runs-on: ubuntu-latest
     permissions:

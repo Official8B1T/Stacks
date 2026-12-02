@@ -7,7 +7,7 @@
 # GitHub's own failure e-mail says only "All jobs have failed". This posts the
 # failed steps and their FAIL / error lines where an e-mail follows:
 #   pull request         → comment on it
-#   main / nightly       → one open issue labelled "kontrola", closed on the next green run on main
+#   main / nightly       → one open issue labelled "check-failed", closed on the next green run on main
 #   other branch         → comment on its PR, else the same issue
 # Env: GH_TOKEN, RESULT (failure|success), PR_NUMBER (pull_request only).
 
@@ -15,7 +15,7 @@ set -euo pipefail
 
 repo=$GITHUB_REPOSITORY
 run_url="$GITHUB_SERVER_URL/$repo/actions/runs/$GITHUB_RUN_ID"
-label=kontrola
+label=check-failed
 title="Kontrola webu selhala"
 
 open_issue() {

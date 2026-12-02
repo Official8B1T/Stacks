@@ -3,7 +3,7 @@
 #   module  · web/a11y/action.yml — WCAG 2.2 AA check of a running Web Stack site
 #   author  · Jiří "8B1T" Lhotský
 # ─────────────────────────────────────────────────────
-# Expects the site already booted (web.yml → kontrola). Versions come from
+# Expects the site already booted (web.yml → check). Versions come from
 # package-lock.json (npm ci), Dependabot keeps them current.
 
 name: Web Stack accessibility

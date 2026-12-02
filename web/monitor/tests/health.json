@@ -1,0 +1,16 @@
+[
+  { "web": "healthy", "url": "http://127.0.0.1:8902/", "repo": "-", "health": "health-ok" },
+  { "web": "stale-beat", "url": "http://127.0.0.1:8902/", "repo": "-", "health": "health-stale" },
+  { "web": "failed", "url": "http://127.0.0.1:8902/", "repo": "-", "health": "health-failed" },
+  { "web": "diverged", "url": "http://127.0.0.1:8902/", "repo": "-", "health": "health-diverged" },
+  { "web": "no-beat", "url": "http://127.0.0.1:8902/", "repo": "-", "health": "health-no-beat" },
+  { "web": "disk-full", "url": "http://127.0.0.1:8902/", "repo": "-", "health": "health-disk" },
+  { "web": "no-plugin", "url": "http://127.0.0.1:8902/", "repo": "-", "health": "health-missing" },
+  { "web": "old-healthy", "url": "http://127.0.0.1:8902/", "repo": "-", "zdravi": "zdravi-ok" },
+  { "web": "old-stale-beat", "url": "http://127.0.0.1:8902/", "repo": "-", "zdravi": "zdravi-stale" },
+  { "web": "old-failed", "url": "http://127.0.0.1:8902/", "repo": "-", "zdravi": "zdravi-failed" },
+  { "web": "old-diverged", "url": "http://127.0.0.1:8902/", "repo": "-", "zdravi": "zdravi-diverged" },
+  { "web": "old-no-beat", "url": "http://127.0.0.1:8902/", "repo": "-", "zdravi": "zdravi-no-beat" },
+  { "web": "old-disk-full", "url": "http://127.0.0.1:8902/", "repo": "-", "zdravi": "zdravi-disk" },
+  { "web": "old-no-plugin", "url": "http://127.0.0.1:8902/", "repo": "-", "zdravi": "zdravi-missing" }
+]
