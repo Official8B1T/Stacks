@@ -4,8 +4,6 @@
 #   author  · Jiří "8B1T" Lhotský
 # ─────────────────────────────────────────────────────
 # Sites: secret SITES_JSON (JSON list, shape in web/monitor/sites.example.json).
-# NOTE · WEBY_JSON and ZDRAVI_TOKEN are the pre-rename secrets, read until the
-#        new ones exist; both names are passed, monitor.php prefers the new.
 # Kept out of this public repo; the log masks every name from it. Two failed checks in a row open an issue in
 # the site's own (private) repo; the e-mail carries what exactly fails.
 # NOTE · lives in this public repo because Actions minutes are free here;
@@ -53,17 +51,14 @@ jobs:
       - name: Mask site names
         env:
           SITES_JSON: ${{ secrets.SITES_JSON }}
-          WEBY_JSON: ${{ secrets.WEBY_JSON }}
         run: |
-          php -r 'foreach (json_decode(getenv("SITES_JSON") ?: getenv("WEBY_JSON"), true) ?: [] as $s) foreach (["web", "url", "repo"] as $k) echo "::add-mask::{$s[$k]}\n";'
+          php -r 'foreach (json_decode(getenv("SITES_JSON"), true) ?: [] as $s) foreach (["web", "url", "repo"] as $k) echo "::add-mask::{$s[$k]}\n";'
 
       - name: Check every site
         env:
           GH_TOKEN: ${{ secrets.MONITOR_TOKEN }}
           HEALTH_TOKEN: ${{ secrets.HEALTH_TOKEN }}
-          ZDRAVI_TOKEN: ${{ secrets.ZDRAVI_TOKEN }}
           SITES_JSON: ${{ secrets.SITES_JSON }}
-          WEBY_JSON: ${{ secrets.WEBY_JSON }}
         run: php web/monitor/monitor.php env state.json --act
 
       - name: Save state
