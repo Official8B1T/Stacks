@@ -134,9 +134,33 @@ jobs:
           ' | tee urls.txt
           test -s urls.txt
 
-      - name: Boot the site
+      # As production: Apache reading the site's .htaccess, PHP 8.4 behind FPM.
+      # `php -S` ignored .htaccess, so blocked paths and headers went untested
+      # and the offensive scan reported them as holes. Both run as the runner
+      # user: Kirby writes media/, cache and sessions into the checkout.
+      # NOTE · Plesk's nginx in front of Apache is not reproduced.
+      - name: Boot the site (Apache + PHP-FPM)
         run: |
-          php -S 127.0.0.1:8900 kirby/router.php &> server.log &
+          command -v php-fpm8.4 > /dev/null || sudo apt-get install -y -q php8.4-fpm
+          sudo sed -i 's/www-data/runner/g' /etc/php/8.4/fpm/pool.d/www.conf /etc/apache2/envvars
+          sudo tee /etc/apache2/sites-available/site.conf > /dev/null <<EOF
+          Listen 127.0.0.1:8900
+          <VirtualHost 127.0.0.1:8900>
+            DocumentRoot $GITHUB_WORKSPACE
+            <Directory $GITHUB_WORKSPACE>
+              AllowOverride All
+              Require all granted
+            </Directory>
+            DirectoryIndex index.php
+            <FilesMatch "\.php$">
+              SetHandler "proxy:unix:/run/php/php8.4-fpm.sock|fcgi://localhost"
+            </FilesMatch>
+          </VirtualHost>
+          EOF
+          sudo a2dissite -q 000-default
+          sudo a2enmod -q rewrite headers deflate proxy_fcgi setenvif
+          sudo a2ensite -q site
+          sudo systemctl restart php8.4-fpm apache2
           for i in $(seq 1 30); do
             curl -sSf -o /dev/null "http://127.0.0.1:8900/" && break
             sleep 1
@@ -159,8 +183,9 @@ jobs:
           expect /panel 302
           expect /this-url-never-existed 404 # proves a broken site cannot pass
           expect /health 404 # answers only the monitor's token (site plugin health)
+          expect /.git/config 404 # .htaccess in force: the dot-file rule hands it to Kirby
           if [ "$errors" -gt 0 ]; then
-            echo "---- server.log ----"; cat server.log; exit 1
+            sudo tail -n 50 /var/log/apache2/error.log /var/log/php8.4-fpm.log; exit 1
           fi
 
       # 2026-09-20 regression: a server-wide CSP blanked the Panel.
