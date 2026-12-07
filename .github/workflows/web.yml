@@ -10,6 +10,8 @@
 # WARN · a check that cannot fail is a ritual. The site really boots, every
 #        page from Kirby is requested, one URL MUST 404, assets are judged by
 #        status and size. Do not weaken any of these to make a run green.
+# NOTE · the Code Security gate (security.yml) runs beside check; nothing
+#        merges or deploys unless both passed.
 # NOTE · access: repo settings → Actions → Access → "Accessible from
 #        repositories owned by the user", or callers cannot use this file.
 
@@ -201,11 +203,17 @@ jobs:
           urls: urls.txt
           mode: ${{ inputs.a11y }}
 
+  # Shared Code Security gate, same file every other repo calls.
+  security:
+    uses: Official8B1T/Stacks/.github/workflows/security.yml@main
+    permissions:
+      contents: read
+
   # Official pattern (GitHub docs, "Automating Dependabot with GitHub Actions").
   # update-type is the highest change in the PR, so grouped PRs work too;
   # the former title parser could not read them (a client site PR #1, 2026-11-02).
   merge:
-    needs: check
+    needs: [check, security]
     if: github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' && github.actor == 'dependabot[bot]'
     runs-on: ubuntu-latest
     permissions:
@@ -263,7 +271,7 @@ jobs:
   # with GITHUB_TOKEN gets no run of its own); once `check` passed there, merge.
   # NOTE · stacks/audit-oprava is the pre-rename branch, kept so a PR left on it still merges.
   merge-fix:
-    needs: check
+    needs: [check, security]
     if: github.event_name == 'workflow_dispatch' && (github.ref_name == 'stacks/audit-fix' || github.ref_name == 'stacks/audit-oprava')
     runs-on: ubuntu-latest
     permissions:
@@ -293,9 +301,9 @@ jobs:
   # NOTE · Dependabot runs see only Dependabot secrets: the site sets both
   #        secrets for Actions AND for Dependabot.
   deploy:
-    needs: [check, merge, merge-fix]
+    needs: [check, security, merge, merge-fix]
     if: >-
-      always() && needs.check.result == 'success' && (
+      always() && needs.check.result == 'success' && needs.security.result == 'success' && (
         (github.ref_name == 'main' && contains(fromJSON('["push","workflow_dispatch","schedule"]'), github.event_name))
         || needs.merge.result == 'success' || needs.merge-fix.result == 'success')
     runs-on: ubuntu-latest
@@ -347,7 +355,7 @@ jobs:
 
   # GitHub's failure e-mail says only "All jobs have failed"; this one says what.
   report:
-    needs: [check, merge, fix, merge-fix, deploy]
+    needs: [check, security, merge, fix, merge-fix, deploy]
     if: always()
     runs-on: ubuntu-latest
     permissions:
