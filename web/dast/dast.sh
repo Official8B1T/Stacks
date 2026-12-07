@@ -40,21 +40,32 @@ fi
 zap=0
 timeout --signal=KILL 30m docker run --rm --name dast-zap --network host -v "$work:/zap/wrk:rw" "$ZAP_IMAGE" \
   zap-full-scan.py -t "$base" -m 2 -J zap.json -s -d \
-  -z "-config scanner.maxRuleDurationInMins=3 -config scanner.maxScanDurationInMins=20" \
+  -z "-config scanner.maxRuleDurationInMins=6 -config scanner.maxScanDurationInMins=20" \
   > "$work/zap.log" 2>&1 || zap=$?
 docker rm -f dast-zap > /dev/null 2>&1 || true # timeout kills the client; the container would attack on
-# TODO · diagnostic while tuning the caps: where the time goes
-grep -iE 'Total of|complete|skipp|progress details|maxRule|maxScan' "$work/zap.log" | grep -v 'progress %' | tail -n 120 || true
 zap_found=0
 zap_error=""
 if [[ $zap -gt 2 || ! -s "$work/zap.json" ]]; then
   zap_error="ZAP did not finish (exit $zap)"
   tail -n 40 "$work/zap.log"
 else
+  # -d logs one progress line, every rule as ['name', 'id', 'quality', 'status', …];
+  # a rule the caps cut short is a hole in the scan, not a clean result
+  # NOTE · DOM XSS drives a browser per URL and is the slow one (153 s Luthea, 2026-12-07)
+  cut=$(grep -oP "\['\K[^']+(?=', '[0-9]+', '[a-z]+', '(Skipped, exceeded max|Pending|Running|Stopped))" "$work/zap.log" | sort -u | paste -sd ';' - || true)
+  if ! grep -q "HostProcess" "$work/zap.log"; then
+    zap_error="ZAP wrote no scan progress, completeness unknown"
+  elif [[ -n "$cut" ]]; then
+    zap_error="ZAP incomplete, cut by the time cap: $cut"
+  fi
   # riskcode 0 = informational, not a finding
-  jq -r '.site[]?.alerts[]? | select((.riskcode | tonumber) >= 1) | "\(.riskdesc)\t\(.pluginid)\t\(.name)\t\(.count) × \(.instances[0].uri // "")"' \
+  jq -r '.site[]?.alerts[]? | select((.riskcode | tonumber) >= 1) | "\(.riskdesc)\t\(.alertRef // .pluginid)\t\(.name)\t\(.count) × \(.instances[0].uri // "")"' \
     "$work/zap.json" > "$work/zap.tsv"
   zap_found=$(wc -l < "$work/zap.tsv")
+  # one example per finding, for triage: what was sent and what gave it away
+  jq -r '.site[]?.alerts[]? | select((.riskcode | tonumber) >= 1) | .instances[0] as $i
+    | "\(.alertRef // .pluginid) \(.name)\n    \($i.method // "") \($i.uri // "") param=\($i.param // "") attack=\($i.attack // "")\n    evidence=\($i.evidence // "") · \((.otherinfo // "") | gsub("\\s+"; " ") | .[0:300])"' \
+    "$work/zap.json"
 fi
 
 # ── Nuclei ──────────────────────────────────────────────
