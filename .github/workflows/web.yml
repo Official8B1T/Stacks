@@ -36,6 +36,10 @@ on:
         description: WCAG 2.2 AA check of every page — gate (fail), report (list only) or off
         type: string
         default: gate # all three sites at zero findings, 7. 11. 2026
+      dast:
+        description: offensive scan (ZAP + Nuclei) of the booted copy — gate (fail), report (list only) or off
+        type: string
+        default: report # measuring first: findings, run time, noise (2026-12-07)
     secrets:
       DEPLOY_URL:
         description: the site's git-content pull endpoint, without the secret
@@ -203,6 +207,15 @@ jobs:
           base-url: http://127.0.0.1:8900
           urls: urls.txt
           mode: ${{ inputs.a11y }}
+
+      # Real attacks on the copy booted above, never on production. Last step:
+      # it takes the longest, and every cheaper check has spoken by then.
+      - name: Offensive scan (DAST)
+        if: inputs.dast != 'off'
+        uses: Official8B1T/Stacks/web/dast@web-dast # TODO · flip to @main before merge
+        with:
+          base-url: http://127.0.0.1:8900
+          mode: ${{ inputs.dast }}
 
   # Shared Code Security gate, same file every other repo calls.
   security:

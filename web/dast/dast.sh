@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# ─────────────────────────────────────────────────────
+#   project · Stacks
+#   module  · web/dast/dast.sh — offensive scan of a running site: ZAP active scan + Nuclei
+#   author  · Jiří "8B1T" Lhotský
+# ─────────────────────────────────────────────────────
+# Usage: dast.sh <base-url> <gate|report>
+# Env:   ZAP_IMAGE (pinned by digest), NUCLEI_VERSION, NUCLEI_SHA256, RUNNER_TEMP.
+# ZAP spiders the site and attacks every request it found (injection, XSS,
+# path traversal …); Nuclei probes known CVEs and misconfigurations.
+# WARN · real attacks: point it only at a copy booted for this run, never at
+#        production — our own scan from outside looks like an intrusion.
+# NOTE · gate fails on any finding of low risk or above and on a scanner that
+#        did not finish; report lists the same and always passes.
+set -euo pipefail
+
+base=$1
+mode=$2
+work="$RUNNER_TEMP/dast"
+summary=${GITHUB_STEP_SUMMARY:-/dev/null}
+mkdir -p "$work"
+chmod 777 "$work" # ZAP runs as uid 1000 inside its image and writes the report here
+
+# ── ZAP ─────────────────────────────────────────────────
+# Exit 0 clean, 1 FAIL, 2 WARN (every alert is WARN without a rules file), 3 error.
+# The active scan has no documented time cap, so the shell caps it.
+zap=0
+timeout --signal=KILL 30m docker run --rm --network host -v "$work:/zap/wrk:rw" "$ZAP_IMAGE" \
+  zap-full-scan.py -t "$base" -m 2 -J zap.json -s > "$work/zap.log" 2>&1 || zap=$?
+zap_found=0
+zap_error=""
+if [[ $zap -gt 2 || ! -s "$work/zap.json" ]]; then
+  zap_error="ZAP did not finish (exit $zap)"
+  tail -n 40 "$work/zap.log"
+else
+  # riskcode 0 = informational, not a finding
+  jq -r '.site[]?.alerts[]? | select((.riskcode | tonumber) >= 1) | "\(.riskdesc)\t\(.pluginid)\t\(.name)\t\(.count)"' \
+    "$work/zap.json" > "$work/zap.tsv"
+  zap_found=$(wc -l < "$work/zap.tsv")
+fi
+
+# ── Nuclei ──────────────────────────────────────────────
+# Binary pinned by checksum; templates are fetched fresh, like an advisory feed.
+# dos templates stay out: they would take the copy down, not test it.
+(
+  cd "$work"
+  curl -sSfL -o nuclei.zip "https://github.com/projectdiscovery/nuclei/releases/download/v${NUCLEI_VERSION}/nuclei_${NUCLEI_VERSION}_linux_amd64.zip"
+  echo "${NUCLEI_SHA256}  nuclei.zip" | sha256sum -c -
+  unzip -oq nuclei.zip nuclei
+)
+nuc=0
+"$work/nuclei" -update-templates -silent > "$work/nuclei.log" 2>&1 || nuc=$?
+if [[ $nuc -eq 0 ]]; then
+  timeout --signal=KILL 20m "$work/nuclei" -u "$base" -etags dos -rate-limit 50 -duc -silent \
+    -jsonl -o "$work/nuclei.jsonl" >> "$work/nuclei.log" 2>&1 || nuc=$?
+fi
+nuc_found=0
+nuc_error=""
+if [[ $nuc -ne 0 || ! -f "$work/nuclei.jsonl" ]]; then
+  nuc_error="Nuclei did not finish (exit $nuc)"
+  tail -n 40 "$work/nuclei.log"
+else
+  jq -r '"\(.info.severity)\t\(."template-id")\t\(.info.name)\t\(."matched-at")"' "$work/nuclei.jsonl" \
+    | sort -u > "$work/nuclei.tsv"
+  nuc_found=$(grep -cvP '^(info|unknown)\t' "$work/nuclei.tsv" || true)
+fi
+
+# ── REPORT ──────────────────────────────────────────────
+{
+  echo "### Offensive scan (DAST) · $mode"
+  echo "ZAP ${zap_error:-exit $zap}: $zap_found finding(s) low or above · Nuclei ${nuc_error:-ok}: $nuc_found finding(s) low or above"
+  echo
+  echo "| Tool | Risk | Rule | Finding | Where / count |"
+  echo "|---|---|---|---|---|"
+  [[ -s "$work/zap.tsv" ]] && sed 's/|/\\|/g; s/^/| ZAP | /; s/\t/ | /g; s/$/ |/' "$work/zap.tsv"
+  [[ -s "$work/nuclei.tsv" ]] && sed 's/|/\\|/g; s/^/| Nuclei | /; s/\t/ | /g; s/$/ |/' "$work/nuclei.tsv"
+  true
+} | tee -a "$summary"
+
+problems=$((zap_found + nuc_found))
+for err in "$zap_error" "$nuc_error"; do
+  [[ -n "$err" ]] && { echo "::warning title=DAST::$err"; problems=$((problems + 1)); }
+done
+if [[ $problems -gt 0 ]]; then
+  if [[ "$mode" == gate ]]; then
+    echo "::error title=DAST::$zap_found ZAP + $nuc_found Nuclei finding(s), see the run summary"
+    exit 1
+  fi
+  echo "::warning title=DAST::$zap_found ZAP + $nuc_found Nuclei finding(s), report mode, not blocking"
+fi
