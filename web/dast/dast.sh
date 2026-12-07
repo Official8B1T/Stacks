@@ -38,9 +38,9 @@ fi
 # ZAP caps its own active scan, so it still writes the report; the shell
 # timeout is only the last resort for a ZAP that hangs.
 zap=0
-timeout --signal=KILL 30m docker run --rm --name dast-zap --network host -v "$work:/zap/wrk:rw" "$ZAP_IMAGE" \
+timeout --signal=KILL 40m docker run --rm --name dast-zap --network host -v "$work:/zap/wrk:rw" "$ZAP_IMAGE" \
   zap-full-scan.py -t "$base" -m 2 -J zap.json -s -d \
-  -z "-config scanner.maxRuleDurationInMins=6 -config scanner.maxScanDurationInMins=20" \
+  -z "-config scanner.maxRuleDurationInMins=6 -config scanner.maxScanDurationInMins=30" \
   > "$work/zap.log" 2>&1 || zap=$?
 docker rm -f dast-zap > /dev/null 2>&1 || true # timeout kills the client; the container would attack on
 zap_found=0
