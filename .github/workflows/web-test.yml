@@ -177,7 +177,7 @@ jobs:
             grep -q -- "$name" out.txt || { echo "FAIL  not caught: $name"; cat out.txt; fail=1; }
           done
           if grep -q "k-gone" out.txt; then echo "FAIL  a class named only in a comment counted"; fail=1; fi
-          if bash web/panel/panel.sh missing.css $t/ok.css; then echo "FAIL  ran without Kirby's CSS"; fail=1; fi
+          if bash web/panel/panel.sh missing.css $t/ok.css > out.txt; then echo "FAIL  ran without Kirby's CSS"; fail=1; fi
 
           exit $fail
 
