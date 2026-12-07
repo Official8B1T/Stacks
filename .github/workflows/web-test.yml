@@ -155,6 +155,32 @@ jobs:
 
           exit $fail
 
+  # web/panel guards the client's Panel branding across Kirby updates; it
+  # must pass names Kirby has, fail renamed ones and missing assets, skip
+  # the plugin's own properties and refuse to run without Kirby's CSS.
+  panel:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # no git operation needs the token after checkout
+
+      - name: Panel branding check passes AND fails
+        run: |
+          t=web/panel/tests
+          p="bash web/panel/panel.sh $t/kirby.css"
+          fail=0
+
+          $p $t/ok.css || { echo "FAIL  names Kirby has did not pass"; fail=1; }
+          if $p $t/broken.css > out.txt; then echo "FAIL  renamed names passed"; fail=1; fi
+          for name in "\.k-label " "\.k-sidebar " "--color-grey-h " "--colour-text " "gone\.svg does not exist"; do
+            grep -q -- "$name" out.txt || { echo "FAIL  not caught: $name"; cat out.txt; fail=1; }
+          done
+          if grep -q "k-gone" out.txt; then echo "FAIL  a class named only in a comment counted"; fail=1; fi
+          if bash web/panel/panel.sh missing.css $t/ok.css; then echo "FAIL  ran without Kirby's CSS"; fail=1; fi
+
+          exit $fail
+
   # web/a11y gates every site's pages; it must pass a clean page, fail a
   # broken one on the named rules, stay quiet in report mode and refuse an
   # empty URL list (an empty list would pass pages it never opened).
