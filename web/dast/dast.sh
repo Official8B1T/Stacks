@@ -37,8 +37,9 @@ fi
 # Exit 0 clean, 1 FAIL, 2 WARN (every alert is WARN without a rules file), 3 error.
 # The active scan has no documented time cap, so the shell caps it.
 zap=0
-timeout --signal=KILL 30m docker run --rm --network host -v "$work:/zap/wrk:rw" "$ZAP_IMAGE" \
+timeout --signal=KILL 30m docker run --rm --name dast-zap --network host -v "$work:/zap/wrk:rw" "$ZAP_IMAGE" \
   zap-full-scan.py -t "$base" -m 2 -J zap.json -s > "$work/zap.log" 2>&1 || zap=$?
+docker rm -f dast-zap > /dev/null 2>&1 || true # timeout kills the client; the container would attack on
 zap_found=0
 zap_error=""
 if [[ $zap -gt 2 || ! -s "$work/zap.json" ]]; then
