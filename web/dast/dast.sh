@@ -4,8 +4,7 @@
 #   module  · web/dast/dast.sh — offensive scan of a running site: ZAP active scan + Nuclei
 #   author  · Jiří "8B1T" Lhotský
 # ─────────────────────────────────────────────────────
-# Usage: dast.sh <base-url> <gate|report>
-# Env:   ZAP_IMAGE (pinned by digest), NUCLEI_VERSION, NUCLEI_SHA256, RUNNER_TEMP.
+# Usage: dast.sh <base-url> <gate|report>   (needs docker, jq, curl, unzip, RUNNER_TEMP)
 # ZAP spiders the site and attacks every request it found (injection, XSS,
 # path traversal …); Nuclei probes known CVEs and misconfigurations.
 # WARN · real attacks: point it only at a copy booted for this run, never at
@@ -14,12 +13,25 @@
 #        did not finish; report lists the same and always passes.
 set -euo pipefail
 
+# Pinned scanners, bumped by hand (Dependabot cannot see them): ZAP image by
+# digest (tag 2.17.1 = stable, 2026-12-07), Nuclei by its release asset digest.
+ZAP_IMAGE=ghcr.io/zaproxy/zaproxy:2.17.1@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c
+NUCLEI_VERSION=3.11.1
+NUCLEI_SHA256=ea63d4ae232808cd7c6bc00d0142428e231fab59dae01042246097d195835ab6
+
 base=$1
 mode=$2
 work="$RUNNER_TEMP/dast"
 summary=${GITHUB_STEP_SUMMARY:-/dev/null}
 mkdir -p "$work"
 chmod 777 "$work" # ZAP runs as uid 1000 inside its image and writes the report here
+
+# a scan of nothing finds nothing: an unreachable target is a failure, not a pass
+if ! curl -sS -o /dev/null --max-time 10 "$base"; then
+  echo "::error title=DAST::$base does not answer, nothing was scanned"
+  [[ "$mode" == gate ]] && exit 1
+  exit 0
+fi
 
 # ── ZAP ─────────────────────────────────────────────────
 # Exit 0 clean, 1 FAIL, 2 WARN (every alert is WARN without a rules file), 3 error.
@@ -49,6 +61,7 @@ fi
   unzip -oq nuclei.zip nuclei
 )
 nuc=0
+: > "$work/nuclei.jsonl" # Nuclei may not create the file when it finds nothing
 "$work/nuclei" -update-templates -silent > "$work/nuclei.log" 2>&1 || nuc=$?
 if [[ $nuc -eq 0 ]]; then
   timeout --signal=KILL 20m "$work/nuclei" -u "$base" -etags dos -rate-limit 50 -duc -silent \
@@ -56,7 +69,7 @@ if [[ $nuc -eq 0 ]]; then
 fi
 nuc_found=0
 nuc_error=""
-if [[ $nuc -ne 0 || ! -f "$work/nuclei.jsonl" ]]; then
+if [[ $nuc -ne 0 ]]; then
   nuc_error="Nuclei did not finish (exit $nuc)"
   tail -n 40 "$work/nuclei.log"
 else

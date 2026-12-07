@@ -189,3 +189,37 @@ jobs:
           if $check empty.txt gate; then echo "FAIL  empty URL list passed"; fail=1; fi
 
           exit $fail
+
+  # web/dast attacks every site's booted copy; it must find a planted
+  # reflected XSS, fail the gate on it, and fail closed when a scanner cannot
+  # finish, while report mode never blocks.
+  dast:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # no git operation needs the token after checkout
+
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2 (2.40.0)
+        with:
+          php-version: "8.4"
+          coverage: none
+
+      - name: Offensive scan finds AND fails closed
+        run: |
+          (cd web/dast/tests && php -S 127.0.0.1:8902 > /dev/null 2>&1 &)
+          curl -sSf -o /dev/null --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:8902/
+          fail=0
+
+          if bash web/dast/dast.sh http://127.0.0.1:8902 gate > xss.out 2>&1; then echo "FAIL  planted XSS passed the gate"; fail=1; fi
+          if grep -q "Cross Site Scripting" xss.out; then
+            echo "ok    planted XSS reported and gate failed"
+          else
+            echo "FAIL  XSS missing from the report"; cat xss.out; fail=1
+          fi
+          # nothing listens on 8903: no scan may pass as clean
+          if bash web/dast/dast.sh http://127.0.0.1:8903 gate > down.out 2>&1; then echo "FAIL  unreachable target passed the gate"; cat down.out; fail=1; else echo "ok    unreachable target fails the gate"; fi
+          bash web/dast/dast.sh http://127.0.0.1:8903 report > /dev/null 2>&1 || { echo "FAIL  report mode blocked"; fail=1; }
+
+          exit $fail

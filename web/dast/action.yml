@@ -4,9 +4,7 @@
 #   author  · Jiří "8B1T" Lhotský
 # ─────────────────────────────────────────────────────
 # Expects the site already booted (web.yml → check) and attacks only that copy.
-# Scanners are pinned here and bumped by hand (Dependabot cannot see them):
-# ZAP image by digest (tag 2.17.1 = stable, 2026-12-07), Nuclei by the
-# release asset's sha256 digest.
+# Scanner pins live in dast.sh, the one place the self-test also reads.
 
 name: Web Stack offensive scan
 description: ZAP spider + active scan and Nuclei templates against a running site
@@ -27,7 +25,4 @@ runs:
       env:
         BASE_URL: ${{ inputs.base-url }}
         MODE: ${{ inputs.mode }}
-        ZAP_IMAGE: ghcr.io/zaproxy/zaproxy:2.17.1@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c
-        NUCLEI_VERSION: 3.11.1
-        NUCLEI_SHA256: ea63d4ae232808cd7c6bc00d0142428e231fab59dae01042246097d195835ab6
       run: bash "$GITHUB_ACTION_PATH/dast.sh" "$BASE_URL" "$MODE"
