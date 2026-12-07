@@ -35,11 +35,16 @@ fi
 
 # ── ZAP ─────────────────────────────────────────────────
 # Exit 0 clean, 1 FAIL, 2 WARN (every alert is WARN without a rules file), 3 error.
-# The active scan has no documented time cap, so the shell caps it.
+# ZAP caps its own active scan, so it still writes the report; the shell
+# timeout is only the last resort for a ZAP that hangs.
 zap=0
 timeout --signal=KILL 30m docker run --rm --name dast-zap --network host -v "$work:/zap/wrk:rw" "$ZAP_IMAGE" \
-  zap-full-scan.py -t "$base" -m 2 -J zap.json -s > "$work/zap.log" 2>&1 || zap=$?
+  zap-full-scan.py -t "$base" -m 2 -J zap.json -s -d \
+  -z "-config scanner.maxRuleDurationInMins=3 -config scanner.maxScanDurationInMins=20" \
+  > "$work/zap.log" 2>&1 || zap=$?
 docker rm -f dast-zap > /dev/null 2>&1 || true # timeout kills the client; the container would attack on
+# TODO · diagnostic while tuning the caps: where the time goes
+grep -iE 'Total of|complete|skipp|progress details|maxRule|maxScan' "$work/zap.log" | grep -v 'progress %' | tail -n 120 || true
 zap_found=0
 zap_error=""
 if [[ $zap -gt 2 || ! -s "$work/zap.json" ]]; then
@@ -47,7 +52,7 @@ if [[ $zap -gt 2 || ! -s "$work/zap.json" ]]; then
   tail -n 40 "$work/zap.log"
 else
   # riskcode 0 = informational, not a finding
-  jq -r '.site[]?.alerts[]? | select((.riskcode | tonumber) >= 1) | "\(.riskdesc)\t\(.pluginid)\t\(.name)\t\(.count)"' \
+  jq -r '.site[]?.alerts[]? | select((.riskcode | tonumber) >= 1) | "\(.riskdesc)\t\(.pluginid)\t\(.name)\t\(.count) × \(.instances[0].uri // "")"' \
     "$work/zap.json" > "$work/zap.tsv"
   zap_found=$(wc -l < "$work/zap.tsv")
 fi

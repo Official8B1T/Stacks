@@ -138,12 +138,16 @@ jobs:
       # `php -S` ignored .htaccess, so blocked paths and headers went untested
       # and the offensive scan reported them as holes. Both run as the runner
       # user: Kirby writes media/, cache and sessions into the checkout.
-      # NOTE · Plesk's nginx in front of Apache is not reproduced.
+      # NOTE · Plesk's nginx in front of Apache is not reproduced; the two lines
+      #        before Listen copy what it shows outside (measured 2026-12-07):
+      #        "Server: nginx" without a version, TRACE refused with 405.
       - name: Boot the site (Apache + PHP-FPM)
         run: |
           command -v php-fpm8.4 > /dev/null || sudo apt-get install -y -q php8.4-fpm
           sudo sed -i 's/www-data/runner/g' /etc/php/8.4/fpm/pool.d/www.conf /etc/apache2/envvars
           sudo tee /etc/apache2/sites-available/site.conf > /dev/null <<EOF
+          ServerTokens Prod
+          TraceEnable Off
           Listen 127.0.0.1:8900
           <VirtualHost 127.0.0.1:8900>
             DocumentRoot $GITHUB_WORKSPACE
