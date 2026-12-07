@@ -98,7 +98,7 @@ fi
 # ── REPORT ──────────────────────────────────────────────
 {
   echo "### Offensive scan (DAST) · $mode"
-  echo "ZAP ${zap_error:-exit $zap}: $zap_found finding(s) low or above · Nuclei ${nuc_error:-ok}: $nuc_found finding(s) low or above"
+  echo "${zap_error:-ZAP exit $zap}: $zap_found finding(s) low or above · ${nuc_error:-Nuclei ok}: $nuc_found finding(s) low or above"
   echo
   echo "| Tool | Risk | Rule | Finding | Where / count |"
   echo "|---|---|---|---|---|"
