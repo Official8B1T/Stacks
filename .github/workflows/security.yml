@@ -1,0 +1,54 @@
+# ─────────────────────────────────────────────────────
+#   project · Stacks
+#   module  · security.yml — Code Security gate shared by every repo
+#   author  · Jiří "8B1T" Lhotský
+# ─────────────────────────────────────────────────────
+# One gate for all repos (STACKS.md → Code Security): free OSS scanners, a
+# finding fails the run. Web Stack sites get it through web.yml, where deploy
+# needs it; any other repo calls this file from its first commit.
+# Slice 1: committed secrets (gitleaks) over the whole history.
+# WARN · a known, rotated finding is silenced by its fingerprint in the repo's
+#        .gitleaksignore, never by weakening the scan or the exit code.
+# NOTE · access: repo settings → Actions → Access → "Accessible from
+#        repositories owned by the user", or callers cannot use this file.
+
+name: Code Security
+
+on:
+  workflow_call:
+  push: # every branch: a secret is caught before any PR exists
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "17 5 * * 1" # weekly, new rules reach unchanged history too
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  leaks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # a secret removed later is still in history
+
+      # The release binary, pinned by version and checksum (official
+      # gitleaks_<v>_checksums.txt); no third-party action in the token's reach.
+      # NOTE · Dependabot cannot see this version, it is bumped by hand.
+      - name: Install gitleaks
+        env:
+          VERSION: 8.30.1
+          SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -sSfL -o gitleaks.tar.gz "https://github.com/gitleaks/gitleaks/releases/download/v${VERSION}/gitleaks_${VERSION}_linux_x64.tar.gz"
+          echo "${SHA256}  gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf gitleaks.tar.gz gitleaks
+
+      - name: Scan the whole history for secrets
+        run: '"$RUNNER_TEMP/gitleaks" git . --redact --no-banner --verbose --exit-code 1'
