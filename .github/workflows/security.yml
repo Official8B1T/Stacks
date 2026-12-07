@@ -87,6 +87,7 @@ jobs:
             local path=$1 base=${1##*/} ext first interp
             case "$path" in .github/workflows/*.yml|.github/workflows/*.yaml) echo github-actions; return ;; esac
             case "$base" in
+              action.yml|action.yaml) echo github-actions; return ;;  # composite actions run steps too
               composer.json|composer.lock) echo deps-composer; return ;;
               package.json|package-lock.json|npm-shrinkwrap.json|yarn.lock|pnpm-lock.yaml) echo deps-npm; return ;;
               requirements*.txt|Pipfile|Pipfile.lock|pyproject.toml|poetry.lock) echo deps-pip; return ;;
@@ -117,7 +118,7 @@ jobs:
               js|mjs|cjs) echo javascript ;;
               py) echo python ;;
               sh|bash) echo shell ;;
-              *) if [[ "$DATA" == *" $ext "* ]]; then echo data; else echo "ext:.$ext"; fi ;;
+              *) if [[ "$DATA" == *" $ext "* ]]; then echo data; else echo "ext:.${ext//[^a-z0-9_-]/?}"; fi ;;
             esac
           }
 
@@ -125,7 +126,7 @@ jobs:
           while IFS= read -r -d '' file; do
             class=$(classify "$file")
             COUNT[$class]=$(( ${COUNT[$class]:-0} + 1 ))
-            : "${EXAMPLE[$class]:=$file}"
+            : "${EXAMPLE[$class]:=${file//[[:cntrl:]]/?}}"  # a newline in a name must not start a workflow command
           done < <(git ls-files -z)
 
           {
