@@ -50,7 +50,7 @@ report=$(mktemp)
     echo '```'
     # a finished job's log can lag behind its conclusion; retry, then say so
     log=$(mktemp)
-    for attempt in 1 2 3 4 5 6; do
+    for _ in 1 2 3 4 5 6; do
       gh api --allow-escape-sequences "repos/$repo/actions/jobs/$id/logs" > "$log" 2>&1 && [ -s "$log" ] && grep -q 'Z ' "$log" && break
       sleep 10
     done
