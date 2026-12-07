@@ -203,7 +203,7 @@ jobs:
             'PSAvoidUsingUsernameAndPasswordParams', 'PSUsePSCredentialType'
           )
           $files = [IO.File]::ReadAllText($list) -split "`0" | Where-Object { $_ }
-          $found = @(foreach ($f in $files) { Invoke-ScriptAnalyzer -Path $f -IncludeRule $rules })
+          $found = @(foreach ($f in $files) { Invoke-ScriptAnalyzer -Path ([WildcardPattern]::Escape($f)) -IncludeRule $rules })
           $found | ForEach-Object { '{0}:{1}: {2}: {3}' -f [IO.Path]::GetRelativePath($PWD, $_.ScriptPath), $_.Line, $_.RuleName, $_.Message }
           "$(@($files).Count) file(s), $($found.Count) finding(s)"
           if ($found.Count) { exit 1 }

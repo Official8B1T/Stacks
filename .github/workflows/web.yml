@@ -55,7 +55,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          persist-credentials: false # no git operation needs the token after checkout
+          persist-credentials: true # git fetch below reads the (private) site repo
           fetch-depth: 2 # pull_request: HEAD^1 of the merge commit is the base
 
       # Production runs PHP 8.4; another version would test another environment.
