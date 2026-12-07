@@ -26,7 +26,8 @@ for css in "$@"; do
 
   for name in $classes $tokens; do
     # whole name only: .k-label must not pass on .k-label-text
-    grep -qP -- "\Q$name\E(?![a-z0-9-])" "$kirby" && continue
+    if grep -qP -- "\Q$name\E(?![a-z0-9-])" "$kirby"; then continue
+    elif [[ $? -gt 1 ]]; then echo "::error title=Panel branding::grep failed on $name, nothing proven"; exit 2; fi
     echo "::error file=$css,title=Panel branding::$name is gone from Kirby, the Panel falls back to stock looks"
     fail=1
   done
