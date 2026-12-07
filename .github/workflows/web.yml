@@ -40,6 +40,10 @@ on:
         description: offensive scan (ZAP + Nuclei) of the booted copy — gate (fail), report (list only) or off
         type: string
         default: report # measuring first: findings, run time, noise (2026-12-07)
+      dast-every:
+        description: when the nightly run scans — week (Mondays) or month (first Monday); a manual run always scans
+        type: string
+        default: week # weekly while Actions minutes allow it, else month (user, 2026-12-07)
     secrets:
       DEPLOY_URL:
         description: the site's git-content pull endpoint, without the secret
@@ -208,10 +212,29 @@ jobs:
           urls: urls.txt
           mode: ${{ inputs.a11y }}
 
+      # Pushes and PRs never wait for it: it runs from the nightly schedule on
+      # the chosen cadence, or by hand. A finding fails that run, and report
+      # opens the issue; deploys are not involved.
+      - name: Offensive scan due?
+        id: dast-due
+        if: inputs.dast != 'off'
+        env:
+          EVERY: ${{ inputs.dast-every }}
+        run: |
+          case "$EVERY" in week|month) ;; *) echo "::error::dast-every must be week or month, got '$EVERY'"; exit 1 ;; esac
+          due=false
+          case "$GITHUB_EVENT_NAME" in
+            workflow_dispatch) due=true ;;
+            schedule)
+              if [ "$(date -u +%u)" = 1 ] && { [ "$EVERY" = week ] || [ "$(date -u +%-d)" -le 7 ]; }; then due=true; fi ;;
+          esac
+          echo "due=$due" >> "$GITHUB_OUTPUT"
+          echo "Offensive scan due: $due ($GITHUB_EVENT_NAME, every $EVERY)"
+
       # Real attacks on the copy booted above, never on production. Last step:
       # it takes the longest, and every cheaper check has spoken by then.
       - name: Offensive scan (DAST)
-        if: inputs.dast != 'off'
+        if: steps.dast-due.outputs.due == 'true'
         uses: Official8B1T/Stacks/web/dast@web-dast # TODO · flip to @main before merge
         with:
           base-url: http://127.0.0.1:8900
