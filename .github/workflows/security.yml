@@ -7,6 +7,8 @@
 # finding fails the run. Web Stack sites get it through web.yml, where deploy
 # needs it; any other repo calls this file from its first commit.
 # Slice 1: committed secrets (gitleaks) over the whole history.
+# Slice 2: coverage map — every tracked file is code with a known status or
+# data; anything else (a new language, ecosystem or build file) fails the run.
 # WARN · a known, rotated finding is silenced by its fingerprint in the repo's
 #        .gitleaksignore, never by weakening the scan or the exit code.
 # NOTE · access: repo settings → Actions → Access → "Accessible from
@@ -52,3 +54,101 @@ jobs:
 
       - name: Scan the whole history for secrets
         run: '"$RUNNER_TEMP/gitleaks" git . --redact --no-banner --verbose --exit-code 1'
+
+  coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Fail closed: code must be covered before it is committed (STACKS.md →
+      # Code Security). A class listed in STATUS passes and its status goes to
+      # the run summary; "waiting" means present before the gate, scanner planned.
+      # NOTE · adding a scanner = its job here + flip its STATUS line to covered.
+      - name: Map tracked files to scanners
+        run: |
+          set -euo pipefail
+          declare -A STATUS=(
+            [secrets]="covered · gitleaks, whole history"
+            [php]="waiting · Psalm (taint) + Semgrep CE"
+            [powershell]="waiting · PSScriptAnalyzer"
+            [javascript]="waiting · Semgrep CE (rule licence unverified); CodeQL in public repos"
+            [python]="waiting · bandit or Semgrep CE"
+            [shell]="waiting · shellcheck"
+            [github-actions]="waiting · zizmor; CodeQL in public repos"
+            [deps-composer]="waiting · OSV-Scanner; sites run composer audit in check"
+            [deps-npm]="waiting · OSV-Scanner"
+          )
+          DATA=" md txt json yml yaml lock css html htm svg png jpg jpeg webp gif ico avif woff woff2 ttf otf eot pdf xml csv toml ini conf htaccess editorconfig gitattributes gitignore gitleaksignore xlsx docx pptx mp3 mp4 webm "
+
+          classify() {
+            local path=$1 base=${1##*/} ext first interp
+            case "$path" in .github/workflows/*.yml|.github/workflows/*.yaml) echo github-actions; return ;; esac
+            case "$base" in
+              composer.json|composer.lock) echo deps-composer; return ;;
+              package.json|package-lock.json|npm-shrinkwrap.json|yarn.lock|pnpm-lock.yaml) echo deps-npm; return ;;
+              requirements*.txt|Pipfile|Pipfile.lock|pyproject.toml|poetry.lock) echo deps-pip; return ;;
+              go.mod|go.sum) echo deps-go; return ;;
+              Gemfile|Gemfile.lock) echo deps-ruby; return ;;
+              Cargo.toml|Cargo.lock) echo deps-cargo; return ;;
+              Dockerfile|Containerfile|*.dockerfile|docker-compose*.yml|compose*.yml) echo container; return ;;
+              Makefile|Jenkinsfile|Vagrantfile) echo "build:$base"; return ;;
+            esac
+            if [[ "$base" != *.* ]]; then
+              # no extension: a script only by its shebang, otherwise text data
+              first=$(head -n 1 -- "$path" 2>/dev/null || true)
+              if [[ "$first" != '#!'* ]]; then echo data; return; fi
+              interp=${first#'#!'}; interp=${interp#*/env }; interp=${interp%% *}; interp=${interp##*/}
+              case "$interp" in
+                python*) echo python ;;
+                node) echo javascript ;;
+                pwsh) echo powershell ;;
+                sh|bash|dash|ksh|zsh) echo shell ;;
+                *) echo "script:${interp//[^A-Za-z0-9._-]/}" ;;
+              esac
+              return
+            fi
+            ext=${base##*.}; ext=${ext,,}
+            case "$ext" in
+              php|phtml) echo php ;;
+              ps1|psm1|psd1) echo powershell ;;
+              js|mjs|cjs) echo javascript ;;
+              py) echo python ;;
+              sh|bash) echo shell ;;
+              *) if [[ "$DATA" == *" $ext "* ]]; then echo data; else echo "ext:.$ext"; fi ;;
+            esac
+          }
+
+          declare -A COUNT EXAMPLE
+          while IFS= read -r -d '' file; do
+            class=$(classify "$file")
+            COUNT[$class]=$(( ${COUNT[$class]:-0} + 1 ))
+            : "${EXAMPLE[$class]:=$file}"
+          done < <(git ls-files -z)
+
+          {
+            echo "### Code Security · coverage"
+            echo "| Class | Files | Status |"
+            echo "|---|---|---|"
+            echo "| secrets | all | ${STATUS[secrets]} |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          uncovered=0
+          mapfile -t classes < <(printf '%s\n' "${!COUNT[@]}" | sort)
+          for class in "${classes[@]}"; do
+            [[ "$class" == data ]] && continue
+            if [[ -n "${STATUS[$class]:-}" ]]; then
+              echo "ok    $class: ${COUNT[$class]} file(s) — ${STATUS[$class]}"
+              echo "| $class | ${COUNT[$class]} | ${STATUS[$class]} |" >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "::error title=Code Security::not covered: $class (${COUNT[$class]} file(s), e.g. ${EXAMPLE[$class]})"
+              echo "| $class | ${COUNT[$class]} | **NOT COVERED** |" >> "$GITHUB_STEP_SUMMARY"
+              uncovered=$((uncovered + 1))
+            fi
+          done
+          echo "| data | ${COUNT[data]:-0} | not scanned beyond secrets |" >> "$GITHUB_STEP_SUMMARY"
+          if (( uncovered )); then
+            echo "Extend the coverage map in Official8B1T/Stacks security.yml before committing code in a new language or ecosystem."
+            exit 1
+          fi
