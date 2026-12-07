@@ -9,6 +9,7 @@
 # Slice 1: committed secrets (gitleaks) over the whole history.
 # Slice 2: coverage map — every tracked file is code with a known status or
 # data; anything else (a new language, ecosystem or build file) fails the run.
+# Slice 3: scanners per class — shellcheck, PSScriptAnalyzer, zizmor.
 # WARN · a known, rotated finding is silenced by its fingerprint in the repo's
 #        .gitleaksignore, never by weakening the scan or the exit code.
 # NOTE · access: repo settings → Actions → Access → "Accessible from
@@ -38,6 +39,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # a secret removed later is still in history
+          persist-credentials: false
 
       # The release binary, pinned by version and checksum (official
       # gitleaks_<v>_checksums.txt); no third-party action in the token's reach.
@@ -55,29 +57,32 @@ jobs:
       - name: Scan the whole history for secrets
         run: '"$RUNNER_TEMP/gitleaks" git . --redact --no-banner --verbose --exit-code 1'
 
-  coverage:
+  # One job for map and scanners: private repos pay every job by the started minute.
+  scan:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # Fail closed: code must be covered before it is committed (STACKS.md →
       # Code Security). A class listed in STATUS passes and its status goes to
       # the run summary; "waiting" means present before the gate, scanner planned.
-      # NOTE · adding a scanner = its job here + flip its STATUS line to covered.
+      # NOTE · adding a scanner = its step below + flip its STATUS line to covered.
       - name: Map tracked files to scanners
         run: |
           set -euo pipefail
           declare -A STATUS=(
             [secrets]="covered · gitleaks, whole history"
             [php]="waiting · Psalm (taint) + Semgrep CE"
-            [powershell]="waiting · PSScriptAnalyzer"
+            [powershell]="covered · PSScriptAnalyzer, security rules"
             [javascript]="waiting · Semgrep CE (rule licence unverified); CodeQL in public repos"
             [python]="waiting · bandit or Semgrep CE"
-            [shell]="waiting · shellcheck"
-            [github-actions]="waiting · zizmor; CodeQL in public repos"
+            [shell]="covered · shellcheck, warning and above"
+            [github-actions]="covered · zizmor; CodeQL in public repos"
             [deps-composer]="waiting · OSV-Scanner; sites run composer audit in check"
             [deps-npm]="waiting · OSV-Scanner"
           )
@@ -127,6 +132,7 @@ jobs:
             class=$(classify "$file")
             COUNT[$class]=$(( ${COUNT[$class]:-0} + 1 ))
             : "${EXAMPLE[$class]:=${file//[[:cntrl:]]/?}}"  # a newline in a name must not start a workflow command
+            case "$class" in shell|powershell) printf './%s\0' "$file" >> "$RUNNER_TEMP/files.$class" ;; esac  # ./ : a name never reads as an option
           done < <(git ls-files -z)
 
           {
@@ -153,3 +159,71 @@ jobs:
             echo "Extend the coverage map in Official8B1T/Stacks security.yml before committing code in a new language or ecosystem."
             exit 1
           fi
+
+      # Scanners run even after a failed map, so one run shows every problem.
+      # Each is a release pinned by version and checksum (GitHub asset digest or
+      # PowerShell Gallery hash, checked 2026-12-07) and bumped by hand.
+      - name: Shell · shellcheck, warning and above
+        if: ${{ !cancelled() }}
+        env:
+          VERSION: 0.12.0
+          SHA256: 28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754
+        run: |
+          set -euo pipefail
+          list="$RUNNER_TEMP/files.shell"
+          if [[ ! -s "$list" ]]; then echo "No shell files."; exit 0; fi
+          (
+            cd "$RUNNER_TEMP"
+            curl -sSfL -o shellcheck.tar.xz "https://github.com/koalaman/shellcheck/releases/download/v${VERSION}/shellcheck-v${VERSION}.linux.x86_64.tar.xz"
+            echo "${SHA256}  shellcheck.tar.xz" | sha256sum -c -
+            tar -xJf shellcheck.tar.xz --strip-components=1 "shellcheck-v${VERSION}/shellcheck"
+          )
+          xargs -0 "$RUNNER_TEMP/shellcheck" --severity=warning --format=gcc < "$list"
+
+      # Security rules only; style is not the gate's business.
+      - name: PowerShell · PSScriptAnalyzer, security rules
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        env:
+          VERSION: 1.25.0
+          SHA256: 14e634c828eb98efb9f40b2918ba90f139ed5eccdf663a2a747736d996995d60
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $list = Join-Path $env:RUNNER_TEMP 'files.powershell'
+          if (-not (Test-Path -LiteralPath $list)) { 'No PowerShell files.'; exit 0 }
+          $zip = Join-Path $env:RUNNER_TEMP 'pssa.zip'
+          Invoke-WebRequest -Uri "https://www.powershellgallery.com/api/v2/package/PSScriptAnalyzer/$env:VERSION" -OutFile $zip
+          if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $env:SHA256) { throw 'PSScriptAnalyzer: checksum mismatch' }
+          Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $env:RUNNER_TEMP 'PSScriptAnalyzer')
+          Import-Module (Join-Path $env:RUNNER_TEMP 'PSScriptAnalyzer/PSScriptAnalyzer.psd1')
+          $rules = @(
+            'PSAvoidUsingAllowUnencryptedAuthentication', 'PSAvoidUsingBrokenHashAlgorithms',
+            'PSAvoidUsingComputerNameHardcoded', 'PSAvoidUsingConvertToSecureStringWithPlainText',
+            'PSAvoidUsingInvokeExpression', 'PSAvoidUsingPlainTextForPassword',
+            'PSAvoidUsingUsernameAndPasswordParams', 'PSUsePSCredentialType'
+          )
+          $files = [IO.File]::ReadAllText($list) -split "`0" | Where-Object { $_ }
+          $found = @(foreach ($f in $files) { Invoke-ScriptAnalyzer -Path $f -IncludeRule $rules })
+          $found | ForEach-Object { '{0}:{1}: {2}: {3}' -f [IO.Path]::GetRelativePath($PWD, $_.ScriptPath), $_.Line, $_.RuleName, $_.Message }
+          "$(@($files).Count) file(s), $($found.Count) finding(s)"
+          if ($found.Count) { exit 1 }
+
+      # Workflows, composite actions and dependabot.yml. Own actions and the
+      # shared pipeline (Official8B1T/*) ride main on purpose, so they may be
+      # ref-pinned; everything else must be pinned by SHA.
+      - name: GitHub Actions · zizmor
+        if: ${{ !cancelled() }}
+        env:
+          VERSION: 1.33.1
+          SHA256: 3e6a301c7a820a2501915f5a9de8c0486da82bdec7965f068477538a98743d43
+          GH_TOKEN: ${{ github.token }} # online audits: impostor commits, known-vulnerable actions
+        run: |
+          set -euo pipefail
+          (
+            cd "$RUNNER_TEMP"
+            curl -sSfL -o zizmor.tar.gz "https://github.com/zizmorcore/zizmor/releases/download/v${VERSION}/zizmor-x86_64-unknown-linux-gnu.tar.gz"
+            echo "${SHA256}  zizmor.tar.gz" | sha256sum -c -
+            tar -xzf zizmor.tar.gz zizmor
+            printf '%s\n' 'rules:' '  unpinned-uses:' '    config:' '      policies:' '        "Official8B1T/*": ref-pin' > zizmor.yml
+          )
+          "$RUNNER_TEMP/zizmor" --no-progress --config "$RUNNER_TEMP/zizmor.yml" .

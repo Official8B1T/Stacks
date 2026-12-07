@@ -7,6 +7,8 @@
 # without this a pin would freeze security fixes out. One grouped PR a week.
 # NOTE · own references (Official8B1T/Stacks/...@main) stay on main on purpose:
 #        sites must pick up a fix to the shared pipeline without a change each.
+# A release waits 7 days before a version update offers it, time for a hijacked
+# release to be caught. Security updates skip the cooldown (GitHub docs).
 
 version: 2
 updates:
@@ -14,6 +16,8 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     groups:
       actions:
         patterns: ["*"]
@@ -23,6 +27,8 @@ updates:
     directory: /web/a11y
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     groups:
       a11y:
         patterns: ["*"]

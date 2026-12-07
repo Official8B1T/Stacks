@@ -55,6 +55,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false # no git operation needs the token after checkout
           fetch-depth: 2 # pull_request: HEAD^1 of the merge commit is the base
 
       # Production runs PHP 8.4; another version would test another environment.
@@ -212,9 +213,11 @@ jobs:
   # Official pattern (GitHub docs, "Automating Dependabot with GitHub Actions").
   # update-type is the highest change in the PR, so grouped PRs work too;
   # the former title parser could not read them (a client site PR #1, 2026-11-02).
+  # NOTE · the PR author decides; github.actor on top only stops a merge when
+  #        someone else pushed to Dependabot's branch (zizmor bot-conditions).
   merge:
     needs: [check, security]
-    if: github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' && github.actor == 'dependabot[bot]'
+    if: github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' && github.actor == 'dependabot[bot]' # zizmor: ignore[bot-conditions]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -252,6 +255,8 @@ jobs:
       actions: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: true # git push below needs the credential
 
       # same platform as the gate, or composer resolves for another environment
       - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2 (2.40.0)
