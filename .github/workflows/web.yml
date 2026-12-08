@@ -112,6 +112,11 @@ jobs:
           SITE_TESTS: ${{ inputs.site-tests }}
         run: bash -c "$SITE_TESTS"
 
+      # The client's colours in the Panel ride on Kirby's names; a Kirby
+      # update that renames one fails here, not silently on the client.
+      - name: Panel branding fits this Kirby
+        uses: Official8B1T/Stacks/web/panel@main
+
       # Taken from Kirby, never hand-written: a new page is checked at once.
       - name: Page URLs from content
         run: |
