@@ -178,6 +178,10 @@ jobs:
           done
           if grep -q "k-gone" out.txt; then echo "FAIL  a class named only in a comment counted"; fail=1; fi
           if bash web/panel/panel.sh missing.css $t/ok.css > out.txt; then echo "FAIL  ran without Kirby's CSS"; fail=1; fi
+          # a tool dying mid-pipeline must not read as "0 names, ok"
+          mkdir -p dead && printf '#!/bin/sh\nexit 3\n' > dead/sort && chmod +x dead/sort
+          PATH="$PWD/dead:$PATH" $p $t/ok.css > out.txt && rc=0 || rc=$?
+          [[ $rc -eq 2 ]] || { echo "FAIL  a dying sort gave exit $rc, not 2"; cat out.txt; fail=1; }
 
           exit $fail
 
