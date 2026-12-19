@@ -17,6 +17,10 @@ inputs:
     description: gate (fail on any finding of low risk or above) or report (list only)
     required: false
     default: report
+  accepted:
+    description: the site's known false positives, "rule<TAB>path regex<TAB>reason" per line (see accept.awk)
+    required: false
+    default: .github/dast-accepted.tsv
 
 runs:
   using: composite
@@ -25,4 +29,5 @@ runs:
       env:
         BASE_URL: ${{ inputs.base-url }}
         MODE: ${{ inputs.mode }}
-      run: bash "$GITHUB_ACTION_PATH/dast.sh" "$BASE_URL" "$MODE"
+        ACCEPTED: ${{ inputs.accepted }}
+      run: bash "$GITHUB_ACTION_PATH/dast.sh" "$BASE_URL" "$MODE" "$ACCEPTED"

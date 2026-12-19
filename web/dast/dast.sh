@@ -4,13 +4,15 @@
 #   module  · web/dast/dast.sh — offensive scan of a running site: ZAP active scan + Nuclei
 #   author  · Jiří "8B1T" Lhotský
 # ─────────────────────────────────────────────────────
-# Usage: dast.sh <base-url> <gate|report>   (needs docker, jq, curl, unzip, RUNNER_TEMP)
+# Usage: dast.sh <base-url> <gate|report> [accepted.tsv]   (needs docker, jq, curl, unzip, RUNNER_TEMP)
 # ZAP spiders the site and attacks every request it found (injection, XSS,
 # path traversal …); Nuclei probes known CVEs and misconfigurations.
 # WARN · real attacks: point it only at a copy booted for this run, never at
 #        production — our own scan from outside looks like an intrusion.
 # NOTE · gate fails on any finding of low risk or above and on a scanner that
 #        did not finish; report lists the same and always passes.
+# NOTE · accepted.tsv (the site's own, see accept.awk) sets known false
+#        positives aside; they stay listed in the summary with their reason.
 set -euo pipefail
 
 # Pinned scanners, bumped by hand (Dependabot cannot see them): ZAP image by
@@ -21,10 +23,13 @@ NUCLEI_SHA256=ea63d4ae232808cd7c6bc00d0142428e231fab59dae01042246097d195835ab6
 
 base=$1
 mode=$2
+accepted=${3:-}
 work="$RUNNER_TEMP/dast"
 summary=${GITHUB_STEP_SUMMARY:-/dev/null}
 mkdir -p "$work"
 chmod 777 "$work" # ZAP runs as uid 1000 inside its image and writes the report here
+: > "$work/zap.inst.tsv"
+: > "$work/nuc.inst.tsv"
 
 # a scan of nothing finds nothing: an unreachable target is a failure, not a pass
 if ! curl -sS -o /dev/null --max-time 10 "$base"; then
@@ -59,10 +64,12 @@ else
   elif [[ -n "$cut" ]]; then
     zap_error="ZAP incomplete, cut by the time cap: $cut"
   fi
-  # riskcode 0 = informational, not a finding
-  jq -r '.site[]?.alerts[]? | select((.riskcode | tonumber) >= 1) | "\(.riskdesc)\t\(.alertRef // .pluginid)\t\(.name)\t\(.count) × \(.instances[0].uri // "")"' \
-    "$work/zap.json" > "$work/zap.tsv"
-  zap_found=$(wc -l < "$work/zap.tsv")
+  # riskcode 0 = informational, not a finding; one line per instance, an alert
+  # without instances still counts once
+  jq -r '.site[]?.alerts[]? | select((.riskcode | tonumber) >= 1) | . as $a
+    | (.instances | if length == 0 then [{}] else . end)[]
+    | ["ZAP", $a.riskdesc, ($a.alertRef // $a.pluginid), $a.name, (.uri // "")] | @tsv' \
+    "$work/zap.json" > "$work/zap.inst.tsv"
   # one example per finding, for triage: what was sent and what gave it away
   jq -r '.site[]?.alerts[]? | select((.riskcode | tonumber) >= 1) | .instances[0] as $i
     | "\(.alertRef // .pluginid) \(.name)\n    \($i.method // "") \($i.uri // "") param=\($i.param // "") attack=\($i.attack // "")\n    evidence=\($i.evidence // "") · \((.otherinfo // "") | gsub("\\s+"; " ") | .[0:300])"' \
@@ -85,16 +92,38 @@ if [[ $nuc -eq 0 ]]; then
   timeout --signal=KILL 20m "$work/nuclei" -u "$base" -etags dos -rate-limit 50 -duc -silent \
     -jsonl -o "$work/nuclei.jsonl" >> "$work/nuclei.log" 2>&1 || nuc=$?
 fi
-nuc_found=0
 nuc_error=""
 if [[ $nuc -ne 0 ]]; then
   nuc_error="Nuclei did not finish (exit $nuc)"
   tail -n 40 "$work/nuclei.log"
 else
-  jq -r '"\(.info.severity)\t\(."template-id")\t\(.info.name)\t\(."matched-at")"' "$work/nuclei.jsonl" \
-    | sort -u > "$work/nuclei.tsv"
-  nuc_found=$(grep -cvP '^(info|unknown)\t' "$work/nuclei.tsv" || true)
+  jq -r '["Nuclei", .info.severity, ."template-id", .info.name, ."matched-at"] | @tsv' "$work/nuclei.jsonl" \
+    | sort -u > "$work/nuc.inst.tsv"
 fi
+
+# ── ACCEPTED ────────────────────────────────────────────
+acc_file=/dev/null
+[[ -n "$accepted" && -f "$accepted" ]] && acc_file=$accepted
+acc_error=""
+: > "$work/accepted.tsv"
+if ! cat "$work/zap.inst.tsv" "$work/nuc.inst.tsv" \
+  | awk -F'\t' -v out="$work/accepted.tsv" -f "$(dirname "$0")/accept.awk" "$acc_file" - \
+    > "$work/kept.tsv" 2> "$work/accept.err"; then
+  # fail closed: a broken list accepts nothing
+  acc_error="$accepted is malformed, nothing accepted: $(paste -sd ';' "$work/accept.err")"
+  cat "$work/zap.inst.tsv" "$work/nuc.inst.tsv" > "$work/kept.tsv"
+  : > "$work/accepted.tsv"
+fi
+# one row per finding: instances counted, first URL shown
+group() {
+  awk -F'\t' -v OFS='\t' -v tool="$1" '$1 == tool { k = $2 OFS $3 OFS $4 ($6 == "" ? "" : OFS $6)
+    if (!(k in n)) { o[++m] = k; f[k] = $5 }; n[k]++ }
+    END { for (i = 1; i <= m; i++) print o[i], n[o[i]] " × " f[o[i]] }' "$2"
+}
+group ZAP "$work/kept.tsv" > "$work/zap.tsv"
+group Nuclei "$work/kept.tsv" > "$work/nuclei.tsv"
+zap_found=$(wc -l < "$work/zap.tsv")
+nuc_found=$(awk -F'\t' '$1 != "info" && $1 != "unknown"' "$work/nuclei.tsv" | wc -l)
 
 # ── REPORT ──────────────────────────────────────────────
 {
@@ -105,11 +134,20 @@ fi
   echo "|---|---|---|---|---|"
   [[ -s "$work/zap.tsv" ]] && sed 's/|/\\|/g; s/^/| ZAP | /; s/\t/ | /g; s/$/ |/' "$work/zap.tsv"
   [[ -s "$work/nuclei.tsv" ]] && sed 's/|/\\|/g; s/^/| Nuclei | /; s/\t/ | /g; s/$/ |/' "$work/nuclei.tsv"
+  if [[ -s "$work/accepted.tsv" ]]; then
+    echo
+    echo "Accepted on purpose ($accepted), not counted:"
+    echo
+    echo "| Tool | Risk | Rule | Finding | Reason | Where / count |"
+    echo "|---|---|---|---|---|---|"
+    for t in ZAP Nuclei; do group "$t" "$work/accepted.tsv" | sed "s/|/\\\\|/g; s/^/| $t | /; s/\t/ | /g; s/\$/ |/"; done
+  fi
   true
 } | tee -a "$summary"
 
 problems=$((zap_found + nuc_found))
-for err in "$zap_error" "$nuc_error"; do
+awk '/^stale: / { print "::warning title=DAST accepted list::" substr($0, 8) }' "$work/accept.err"
+for err in "$zap_error" "$nuc_error" "$acc_error"; do
   [[ -n "$err" ]] && { echo "::warning title=DAST::$err"; problems=$((problems + 1)); }
 done
 if [[ $problems -gt 0 ]]; then

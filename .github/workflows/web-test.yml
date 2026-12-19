@@ -236,6 +236,20 @@ jobs:
           php-version: "8.4"
           coverage: none
 
+      # runner awk (mawk on Ubuntu), not the gawk the script was written with
+      - name: Accepted list sets aside only what it names, with a reason
+        run: |
+          fail=0
+          printf 'ZAP\tMedium\t40018\tSQL Injection\thttp://h/ucet?x=1\nZAP\tMedium\t40018\tSQL Injection\thttp://h/kontakt\n' > f.tsv
+          printf '# c\n\n40018\t/ucet(\\?.*)?\tCSRF token checked\n99999\t/never\tgone\n' > ok.tsv
+          awk -F'\t' -v out=acc.tsv -f web/dast/accept.awk ok.tsv - < f.tsv > kept.tsv 2> err.txt || { echo "FAIL  valid list exited $?"; fail=1; }
+          grep -q '/kontakt' kept.tsv && ! grep -q '/ucet' kept.tsv && echo "ok    named path set aside, other kept" || { echo "FAIL  kept:"; cat kept.tsv; fail=1; }
+          grep -q 'CSRF token checked' acc.tsv && echo "ok    reason travels with it" || { echo "FAIL  accepted:"; cat acc.tsv; fail=1; }
+          grep -q '^stale: 99999' err.txt && echo "ok    stale entry reported" || { echo "FAIL  stale missing"; fail=1; }
+          printf '40018\t/ucet.*\t \n' > bad.tsv
+          if awk -F'\t' -v out=acc2.tsv -f web/dast/accept.awk bad.tsv - < f.tsv > /dev/null 2>&1; then echo "FAIL  line without reason passed"; fail=1; else echo "ok    line without reason fails"; fi
+          exit $fail
+
       - name: Offensive scan finds AND fails closed
         run: |
           (cd web/dast/tests && php -S 127.0.0.1:8902 > /dev/null 2>&1 &)
