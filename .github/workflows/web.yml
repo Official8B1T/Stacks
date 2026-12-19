@@ -193,6 +193,8 @@ jobs:
           expect /this-url-never-existed 404 # proves a broken site cannot pass
           expect /health 404 # answers only the monitor's token (site plugin health)
           expect /.git/config 404 # .htaccess in force: the dot-file rule hands it to Kirby
+          expect /composer.json 404 # lists every package and version (.htaccess composer rule)
+          expect /composer.lock 404
           if [ "$errors" -gt 0 ]; then
             sudo tail -n 50 /var/log/apache2/error.log /var/log/php8.4-fpm.log; exit 1
           fi
