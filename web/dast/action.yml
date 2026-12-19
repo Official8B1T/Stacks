@@ -18,7 +18,7 @@ inputs:
     required: false
     default: report
   accepted:
-    description: the site's known false positives, "rule<TAB>path regex<TAB>reason" per line (see accept.awk)
+    description: the site's known false positives, "rule<TAB>path regex<TAB>reason" per line (see accept.sh)
     required: false
     default: .github/dast-accepted.tsv
 

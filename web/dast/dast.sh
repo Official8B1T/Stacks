@@ -11,7 +11,7 @@
 #        production — our own scan from outside looks like an intrusion.
 # NOTE · gate fails on any finding of low risk or above and on a scanner that
 #        did not finish; report lists the same and always passes.
-# NOTE · accepted.tsv (the site's own, see accept.awk) sets known false
+# NOTE · accepted.tsv (the site's own, see accept.sh) sets known false
 #        positives aside; they stay listed in the summary with their reason.
 set -euo pipefail
 
@@ -107,7 +107,7 @@ acc_file=/dev/null
 acc_error=""
 : > "$work/accepted.tsv"
 if ! cat "$work/zap.inst.tsv" "$work/nuc.inst.tsv" \
-  | awk -F'\t' -v out="$work/accepted.tsv" -f "$(dirname "$0")/accept.awk" "$acc_file" - \
+  | bash "$(dirname "$0")/accept.sh" "$acc_file" "$work/accepted.tsv" \
     > "$work/kept.tsv" 2> "$work/accept.err"; then
   # fail closed: a broken list accepts nothing
   acc_error="$accepted is malformed, nothing accepted: $(paste -sd ';' "$work/accept.err")"
