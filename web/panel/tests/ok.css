@@ -1,0 +1,5 @@
+/* stand-in for a site's Panel branding: every name exists in kirby.css */
+:root { --color-gray-h: 213; --own: red; }
+.k-login { color: var(--color-text); background: url('/web/panel/tests/ok.css'); }
+.k-label-text { border-color: var(--own); }
+.k-panel-menu { --button-color-back: #001F3E; }

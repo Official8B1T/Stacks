@@ -1,0 +1,4 @@
+/* .k-sidebar was never Kirby's; mentioning .k-gone in a comment must not count */
+.k-label { color: red; }
+.k-sidebar { --color-grey-h: 213; color: var(--colour-text); }
+.k-login { background: url("/web/panel/tests/gone.svg"); }

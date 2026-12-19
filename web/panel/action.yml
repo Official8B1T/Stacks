@@ -1,0 +1,18 @@
+# ─────────────────────────────────────────────────────
+#   project · Stacks
+#   module  · web/panel/action.yml — the Panel branding survives a Kirby update
+#   author  · Jiří "8B1T" Lhotský
+# ─────────────────────────────────────────────────────
+
+name: Panel branding
+description: fails when a plugin's Panel CSS relies on a Kirby class or property the installed Kirby no longer has
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        # only our tracked plugins: composer-installed ones are gitignored and bring their own .k-* classes
+        mapfile -t css < <(git ls-files -- 'site/plugins/*/index.css')
+        if [ ${#css[@]} -eq 0 ]; then echo "no tracked Panel CSS in site/plugins, nothing to check"; exit 0; fi
+        bash "$GITHUB_ACTION_PATH/panel.sh" kirby/panel/dist/css/style.min.css "${css[@]}"
