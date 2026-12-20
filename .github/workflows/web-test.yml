@@ -67,7 +67,8 @@ jobs:
           plan() {
             work=$(mktemp -d); cp "$t/$1"/composer.* "$work/"
             php web/audit/fix.php "$work" > out.txt 2>&1 && code=0 || code=$?
-            got=$(grep -oE '^(FIXED|UNFIXABLE) [^ ]+' out.txt | tr '\n' ' ' | sed 's/ $//')
+            # only the package under test: the parent fixture's Kirby gathers advisories of its own over time
+            got=$(grep -E '^(FIXED|UNFIXABLE) [^ ]+ · symfony/yaml ·' out.txt | grep -oE '^(FIXED|UNFIXABLE) [^ ]+' | tr '\n' ' ' | sed 's/ $//' || true)
             if [ "$code" -ne 0 ] || [ "$got" != "$2" ]; then
               echo "FAIL  fix $1 → exit $code, [$got], expected [$2]"; cat out.txt; fail=1
             else
