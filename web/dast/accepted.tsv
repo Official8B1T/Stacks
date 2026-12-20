@@ -1,0 +1,10 @@
+# ─────────────────────────────────────────────────────
+#   project · Stacks
+#   module  · web/dast/accepted.tsv — false positives every Web Stack site shares
+#   author  · Jiří "8B1T" Lhotský
+# ─────────────────────────────────────────────────────
+# Format and matching: accept.sh. Only what holds for any site on this Stack,
+# whatever its content; a site's own choices go to its .github/dast-accepted.tsv.
+# Entries here need not hit every site, so they never warn as stale.
+40038	.*	X-Original-URL is read by neither Apache nor Kirby 6 (src/Http/Environment.php uses REQUEST_URI); / answers 200 with or without it
+40025-2	.*	the "proxy" is the CI Apache itself; production fronts it with nginx, which TRACE/TRACK never reach (TraceEnable Off)

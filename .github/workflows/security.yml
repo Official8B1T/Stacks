@@ -86,7 +86,7 @@ jobs:
             [deps-composer]="waiting · OSV-Scanner; sites run composer audit in check"
             [deps-npm]="waiting · OSV-Scanner"
           )
-          DATA=" md txt json yml yaml lock css html htm svg png jpg jpeg webp gif ico avif woff woff2 ttf otf eot pdf xml csv toml ini conf htaccess editorconfig gitattributes gitignore gitleaksignore xlsx docx pptx mp3 mp4 webm "
+          DATA=" md txt json yml yaml lock css html htm svg png jpg jpeg webp gif ico avif woff woff2 ttf otf eot pdf xml csv tsv toml ini conf htaccess editorconfig gitattributes gitignore gitleaksignore xlsx docx pptx mp3 mp4 webm "
 
           classify() {
             local path=$1 base=${1##*/} ext first interp

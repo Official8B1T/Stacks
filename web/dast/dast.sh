@@ -11,8 +11,9 @@
 #        production — our own scan from outside looks like an intrusion.
 # NOTE · gate fails on any finding of low risk or above and on a scanner that
 #        did not finish; report lists the same and always passes.
-# NOTE · accepted.tsv (the site's own, see accept.sh) sets known false
-#        positives aside; they stay listed in the summary with their reason.
+# NOTE · known false positives are set aside by the Stack's accepted.tsv
+#        and the site's own list (see accept.sh); they stay listed in the
+#        summary with their reason.
 set -euo pipefail
 
 # Pinned scanners, bumped by hand (Dependabot cannot see them): ZAP image by
@@ -102,17 +103,24 @@ else
 fi
 
 # ── ACCEPTED ────────────────────────────────────────────
-acc_file=/dev/null
-[[ -n "$accepted" && -f "$accepted" ]] && acc_file=$accepted
+# the Stack's list first, then the site's; only the site's entries warn when stale
+acc_site=/dev/null
+[[ -n "$accepted" && -f "$accepted" ]] && acc_site=$accepted
 acc_error=""
-: > "$work/accepted.tsv"
-if ! cat "$work/zap.inst.tsv" "$work/nuc.inst.tsv" \
-  | bash "$(dirname "$0")/accept.sh" "$acc_file" "$work/accepted.tsv" \
-    > "$work/kept.tsv" 2> "$work/accept.err"; then
+: > "$work/acc.stack.tsv"
+: > "$work/acc.site.tsv"
+cat "$work/zap.inst.tsv" "$work/nuc.inst.tsv" > "$work/all.tsv"
+if bash "$(dirname "$0")/accept.sh" "$(dirname "$0")/accepted.tsv" "$work/acc.stack.tsv" \
+    < "$work/all.tsv" > "$work/kept.stack.tsv" 2> "$work/accept.stack.err" \
+  && bash "$(dirname "$0")/accept.sh" "$acc_site" "$work/acc.site.tsv" \
+    < "$work/kept.stack.tsv" > "$work/kept.tsv" 2> "$work/accept.err"; then
+  cat "$work/acc.stack.tsv" "$work/acc.site.tsv" > "$work/accepted.tsv"
+else
   # fail closed: a broken list accepts nothing
-  acc_error="$accepted is malformed, nothing accepted: $(paste -sd ';' "$work/accept.err")"
-  cat "$work/zap.inst.tsv" "$work/nuc.inst.tsv" > "$work/kept.tsv"
+  acc_error="accepted list malformed, nothing accepted: $(grep -hv '^stale: ' "$work/accept.stack.err" "$work/accept.err" 2> /dev/null | paste -sd ";" || true)"
+  cp "$work/all.tsv" "$work/kept.tsv"
   : > "$work/accepted.tsv"
+  : > "$work/accept.err"
 fi
 # one row per finding: instances counted, first URL shown
 group() {
@@ -136,7 +144,7 @@ nuc_found=$(awk -F'\t' '$1 != "info" && $1 != "unknown"' "$work/nuclei.tsv" | wc
   [[ -s "$work/nuclei.tsv" ]] && sed 's/|/\\|/g; s/^/| Nuclei | /; s/\t/ | /g; s/$/ |/' "$work/nuclei.tsv"
   if [[ -s "$work/accepted.tsv" ]]; then
     echo
-    echo "Accepted on purpose ($accepted), not counted:"
+    echo "Accepted on purpose, not counted:"
     echo
     echo "| Tool | Risk | Rule | Finding | Reason | Where / count |"
     echo "|---|---|---|---|---|---|"
