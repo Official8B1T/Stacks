@@ -264,6 +264,11 @@ jobs:
           else
             echo "FAIL  XSS missing from the report"; cat xss.out; fail=1
           fi
+          if grep -q 'evidence=<form method="post"' xss.out && ! grep -q 'evidence=<form role="search"' xss.out; then
+            echo "ok    POST form without a token reported, search form not"
+          else
+            echo "FAIL  Anti-CSRF findings are off"; cat xss.out; fail=1
+          fi
           if bash web/dast/dast.sh http://127.0.0.1:8902 gates > /dev/null; then echo "FAIL  mistyped mode passed"; fail=1; else echo "ok    mistyped mode fails"; fi
           # nothing listens on 8903: no scan may pass as clean
           if bash web/dast/dast.sh http://127.0.0.1:8903 gate > down.out 2>&1; then echo "FAIL  unreachable target passed the gate"; cat down.out; fail=1; else echo "ok    unreachable target fails the gate"; fi

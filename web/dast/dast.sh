@@ -45,10 +45,12 @@ fi
 # Exit 0 clean, 1 FAIL, 2 WARN (every alert is WARN without a rules file), 3 error.
 # ZAP caps its own active scan, so it still writes the report; the shell
 # timeout is only the last resort for a ZAP that hangs.
+# NOTE · rules.csrf: <form role="search"> changes nothing and needs no token,
+# ZAP lists it as informational; every other form is still judged
 zap=0
 timeout --signal=KILL 70m docker run --rm --name dast-zap --network host -v "$work:/zap/wrk:rw" "$ZAP_IMAGE" \
   zap-full-scan.py -t "$base" -m 2 -J zap.json -s -d \
-  -z "-config scanner.maxRuleDurationInMins=40 -config scanner.maxScanDurationInMins=60" \
+  -z "-config scanner.maxRuleDurationInMins=40 -config scanner.maxScanDurationInMins=60 -config rules.csrf.ignore.attname=role -config rules.csrf.ignore.attvalue=search" \
   > "$work/zap.log" 2>&1 || zap=$?
 docker rm -f dast-zap > /dev/null 2>&1 || true # timeout kills the client; the container would attack on
 zap_found=0

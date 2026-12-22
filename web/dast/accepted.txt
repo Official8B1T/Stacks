@@ -11,4 +11,5 @@
 90004-1	.*	CORP same-site is the Stack's choice, ZAP wants same-origin; its presence is checked in web.yml → Cross-origin headers
 90004-2	.*	COEP left out on purpose: require-corp would block the embedded maps
 90004-3	.*	COOP same-origin-allow-popups is the Stack's choice, payment and sign-in windows need it; its presence is checked in web.yml → Cross-origin headers
+90027	.*	says only that a response is the same without the session cookie, which is right for public pages and static files
 10096	.*	the "timestamp" is ?v=<mtime> on our own assets, a cache buster that says nothing secret

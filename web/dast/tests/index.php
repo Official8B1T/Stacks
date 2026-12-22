@@ -6,6 +6,7 @@
 // ─────────────────────────────────────────────────────
 // WARN · reflects ?q= unescaped ON PURPOSE: the offensive scan must report it
 //        (web-test.yml → dast). Never deploy; only php -S in CI serves it.
+// NOTE · of the two forms without a token only the POST one is a finding
 $q = $_GET['q'] ?? 'hello';
 ?>
 <!doctype html>
@@ -13,4 +14,6 @@ $q = $_GET['q'] ?? 'hello';
 <title>DAST fixture</title>
 <p>You searched: <?= $q ?></p>
 <a href="/?q=hello">search</a>
+<form role="search" action="/"><input name="q"></form>
+<form method="post" action="/"><input name="note"><button>Save</button></form>
 </html>
