@@ -264,8 +264,39 @@ jobs:
           else
             echo "FAIL  XSS missing from the report"; cat xss.out; fail=1
           fi
+          if bash web/dast/dast.sh http://127.0.0.1:8902 gates > /dev/null; then echo "FAIL  mistyped mode passed"; fail=1; else echo "ok    mistyped mode fails"; fi
           # nothing listens on 8903: no scan may pass as clean
           if bash web/dast/dast.sh http://127.0.0.1:8903 gate > down.out 2>&1; then echo "FAIL  unreachable target passed the gate"; cat down.out; fail=1; else echo "ok    unreachable target fails the gate"; fi
           bash web/dast/dast.sh http://127.0.0.1:8903 report > /dev/null 2>&1 || { echo "FAIL  report mode blocked"; fail=1; }
 
+          exit $fail
+
+  # web/report closes its issue on a green main; a night without the scan must
+  # not close what the scan found.
+  report:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # no git operation needs the token after checkout
+
+      - name: Issue closes only when what opened it passed
+        env:
+          GITHUB_EVENT_NAME: schedule
+          GITHUB_REF_NAME: main
+        run: |
+          mkdir bin
+          printf '#!/bin/bash\ncase "$2" in list) echo 7;; view) cat body.txt;; close) echo CLOSED;; esac\n' > bin/gh
+          chmod +x bin/gh
+          fail=0
+          try() { # <expected> <failed job> <dast result>
+            echo "- **web / $2** → krok: x" > body.txt
+            got=open
+            PATH="$PWD/bin:$PATH" RESULT=success DAST=$3 bash web/report/report.sh | grep -q CLOSED && got=closed
+            if [ "$got" = "$1" ]; then echo "ok    $2 failed, dast now $3: $got"; else echo "FAIL  $2 failed, dast now $3: $got, expected $1"; fail=1; fi
+          }
+          try open dast skipped
+          try open dast cancelled
+          try closed dast success
+          try closed check skipped
           exit $fail

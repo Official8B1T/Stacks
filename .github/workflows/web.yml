@@ -455,4 +455,5 @@ jobs:
         with:
           token: ${{ github.token }}
           result: ${{ contains(needs.*.result, 'failure') && 'failure' || 'success' }}
+          dast: ${{ needs.dast.result }}
           pr-number: ${{ github.event.pull_request.number }}

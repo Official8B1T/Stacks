@@ -24,6 +24,8 @@ NUCLEI_SHA256=ea63d4ae232808cd7c6bc00d0142428e231fab59dae01042246097d195835ab6
 
 base=$1
 mode=$2
+# a typo must not turn the gate into a report
+[[ "$mode" == gate || "$mode" == report ]] || { echo "::error title=DAST::unknown mode '$mode', use gate or report"; exit 2; }
 accepted=${3:-}
 work="$RUNNER_TEMP/dast"
 summary=${GITHUB_STEP_SUMMARY:-/dev/null}
