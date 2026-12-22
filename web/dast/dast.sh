@@ -85,15 +85,16 @@ fi
 # ── Nuclei ──────────────────────────────────────────────
 # Binary pinned by checksum; templates are fetched fresh, like an advisory feed.
 # dos templates stay out: they would take the copy down, not test it.
-(
-  cd "$work"
-  curl -sSfL -o nuclei.zip "https://github.com/projectdiscovery/nuclei/releases/download/v${NUCLEI_VERSION}/nuclei_${NUCLEI_VERSION}_linux_amd64.zip"
-  echo "${NUCLEI_SHA256}  nuclei.zip" | sha256sum -c -
-  unzip -oq nuclei.zip nuclei
-)
+# A failed download is a scanner that did not finish: ZAP's findings still get listed.
 nuc=0
+(
+  cd "$work" &&
+  curl -sSfL --retry 3 -o nuclei.zip "https://github.com/projectdiscovery/nuclei/releases/download/v${NUCLEI_VERSION}/nuclei_${NUCLEI_VERSION}_linux_amd64.zip" &&
+  echo "${NUCLEI_SHA256}  nuclei.zip" | sha256sum -c - &&
+  unzip -oq nuclei.zip nuclei
+) > "$work/nuclei.log" 2>&1 || nuc=$?
 : > "$work/nuclei.jsonl" # Nuclei may not create the file when it finds nothing
-"$work/nuclei" -update-templates -silent > "$work/nuclei.log" 2>&1 || nuc=$?
+[[ $nuc -ne 0 ]] || "$work/nuclei" -update-templates -silent >> "$work/nuclei.log" 2>&1 || nuc=$?
 if [[ $nuc -eq 0 ]]; then
   timeout --signal=KILL 20m "$work/nuclei" -u "$base" -etags dos -rate-limit 50 -duc -silent \
     -jsonl -o "$work/nuclei.jsonl" >> "$work/nuclei.log" 2>&1 || nuc=$?

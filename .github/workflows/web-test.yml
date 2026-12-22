@@ -273,6 +273,14 @@ jobs:
           # nothing listens on 8903: no scan may pass as clean
           if bash web/dast/dast.sh http://127.0.0.1:8903 gate > down.out 2>&1; then echo "FAIL  unreachable target passed the gate"; cat down.out; fail=1; else echo "ok    unreachable target fails the gate"; fi
           bash web/dast/dast.sh http://127.0.0.1:8903 report > /dev/null 2>&1 || { echo "FAIL  report mode blocked"; fail=1; }
+          # target up, both scanners down: each is named, only the gate fails
+          mkdir broken
+          printf '#!/bin/bash\n[[ "$*" == *nuclei* ]] && exit 22\nexec /usr/bin/curl "$@"\n' > broken/curl
+          printf '#!/bin/bash\nexit 125\n' > broken/docker
+          chmod +x broken/*
+          if PATH="$PWD/broken:$PATH" bash web/dast/dast.sh http://127.0.0.1:8902 gate > dead.out 2>&1; then echo "FAIL  dead scanners passed the gate"; fail=1; fi
+          if grep -q "ZAP did not finish (exit 125)" dead.out && grep -q "Nuclei did not finish (exit 22)" dead.out; then echo "ok    dead scanners named and gate failed"; else echo "FAIL  dead scanners not named"; cat dead.out; fail=1; fi
+          PATH="$PWD/broken:$PATH" bash web/dast/dast.sh http://127.0.0.1:8902 report > /dev/null 2>&1 || { echo "FAIL  report mode blocked by dead scanners"; fail=1; }
 
           exit $fail
 

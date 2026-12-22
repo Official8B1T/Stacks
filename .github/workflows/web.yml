@@ -43,7 +43,7 @@ on:
       dast-every:
         description: when the nightly run scans — week (Mondays) or month (first Monday); a manual run always scans
         type: string
-        default: week # weekly while Actions minutes allow it, else month (user, 2026-12-07)
+        default: month # weekly only while Actions minutes allow it (user, 2026-12-07); they do not: ~1,480 of 2,000 a month without scans (measured 2026-12-22)
     secrets:
       DEPLOY_URL:
         description: the site's git-content pull endpoint, without the secret
