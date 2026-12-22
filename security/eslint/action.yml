@@ -28,4 +28,4 @@ runs:
     - shell: bash
       env:
         LIST: ${{ inputs.list }}
-      run: xargs -0 "$GITHUB_ACTION_PATH/node_modules/.bin/eslint" --no-config-lookup --config "$GITHUB_ACTION_PATH/rules.mjs" --max-warnings 0 < "$LIST"
+      run: xargs -0 "$GITHUB_ACTION_PATH/node_modules/.bin/eslint" --no-config-lookup --config "$GITHUB_ACTION_PATH/rules.mjs" --max-warnings 0 -- < "$LIST"
