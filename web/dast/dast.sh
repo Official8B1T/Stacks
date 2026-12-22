@@ -48,7 +48,7 @@ fi
 zap=0
 timeout --signal=KILL 70m docker run --rm --name dast-zap --network host -v "$work:/zap/wrk:rw" "$ZAP_IMAGE" \
   zap-full-scan.py -t "$base" -m 2 -J zap.json -s -d \
-  -z "-config scanner.maxRuleDurationInMins=15 -config scanner.maxScanDurationInMins=60" \
+  -z "-config scanner.maxRuleDurationInMins=40 -config scanner.maxScanDurationInMins=60" \
   > "$work/zap.log" 2>&1 || zap=$?
 docker rm -f dast-zap > /dev/null 2>&1 || true # timeout kills the client; the container would attack on
 zap_found=0
@@ -60,12 +60,13 @@ else
   # -d logs one progress line, every rule as ['name', 'id', 'quality', 'status', …];
   # a rule the caps cut short is a hole in the scan, not a clean result
   # NOTE · DOM XSS drives a browser per URL and is the slow one (153 s Luthea, 2026-12-07;
-  # TechLines needs more than 6 min, hence the 15 min rule cap)
+  # TechLines needs more than 15 min, hence the 40 min rule cap)
   cut=$(grep -oP "\['\K[^']+(?=', '[0-9]+', '[a-z]+', '(Skipped, exceeded max|Pending|Running|Stopped))" "$work/zap.log" | sort -u | paste -sd ';' - || true)
   if ! grep -q "HostProcess" "$work/zap.log"; then
     zap_error="ZAP wrote no scan progress, completeness unknown"
   elif [[ -n "$cut" ]]; then
     zap_error="ZAP incomplete, cut by the time cap: $cut"
+    grep "HostProcess" "$work/zap.log" | tail -n 1 # time and requests per rule, to size the caps
   fi
   # riskcode 0 = informational, not a finding; one line per instance, an alert
   # without instances still counts once

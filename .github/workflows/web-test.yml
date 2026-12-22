@@ -281,9 +281,6 @@ jobs:
           persist-credentials: false # no git operation needs the token after checkout
 
       - name: Issue closes only when what opened it passed
-        env:
-          GITHUB_EVENT_NAME: schedule
-          GITHUB_REF_NAME: main
         run: |
           mkdir bin
           printf '#!/bin/bash\ncase "$2" in list) echo 7;; view) cat body.txt;; close) echo CLOSED;; esac\n' > bin/gh
@@ -292,7 +289,8 @@ jobs:
           try() { # <expected> <failed job> <dast result>
             echo "- **web / $2** → krok: x" > body.txt
             got=open
-            PATH="$PWD/bin:$PATH" RESULT=success DAST=$3 bash web/report/report.sh | grep -q CLOSED && got=closed
+            # NOTE · set here, a step env cannot override GITHUB_* (the runner ignores it)
+            GITHUB_EVENT_NAME=schedule GITHUB_REF_NAME=main PATH="$PWD/bin:$PATH" RESULT=success DAST=$3 bash web/report/report.sh | grep -q CLOSED && got=closed
             if [ "$got" = "$1" ]; then echo "ok    $2 failed, dast now $3: $got"; else echo "FAIL  $2 failed, dast now $3: $got, expected $1"; fail=1; fi
           }
           try open dast skipped
