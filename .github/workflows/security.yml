@@ -11,6 +11,7 @@
 # data; anything else (a new language, ecosystem or build file) fails the run.
 # Slice 3: scanners per class — shellcheck, PSScriptAnalyzer, zizmor.
 # Slice 4: dependencies — OSV-Scanner for npm, composer audit for site locks.
+# Slice 5: Python — Ruff's security rules.
 # WARN · a known, rotated finding is silenced by its fingerprint in the repo's
 #        .gitleaksignore, never by weakening the scan or the exit code.
 # NOTE · access: repo settings → Actions → Access → "Accessible from
@@ -78,10 +79,10 @@ jobs:
           set -euo pipefail
           declare -A STATUS=(
             [secrets]="covered · gitleaks, whole history"
-            [php]="waiting · Psalm (taint) + Semgrep CE"
+            [php]="waiting · Psalm (taint)"
             [powershell]="covered · PSScriptAnalyzer, security rules"
-            [javascript]="waiting · Semgrep CE (rule licence unverified); CodeQL in public repos"
-            [python]="waiting · bandit or Semgrep CE"
+            [javascript]="waiting · tool not chosen (Semgrep's rule licence rules it out); CodeQL in public repos"
+            [python]="covered · Ruff, security rules (S)"
             [shell]="covered · shellcheck, warning and above"
             [github-actions]="covered · zizmor; CodeQL in public repos"
             [deps-composer]="covered · composer audit in the site's check, nightly"
@@ -150,7 +151,7 @@ jobs:
             : "${EXAMPLE[$class]:=${file//[[:cntrl:]]/?}}"  # a newline in a name must not start a workflow command
             case "$class:$file" in
               deps-npm:*package.json) ;;  # its lock is what gets scanned
-              shell:*|powershell:*|deps-npm:*) printf './%s\0' "$file" >> "$RUNNER_TEMP/files.$class" ;;  # ./ : a name never reads as an option
+              shell:*|powershell:*|python:*|deps-npm:*) printf './%s\0' "$file" >> "$RUNNER_TEMP/files.$class" ;;  # ./ : a name never reads as an option
             esac
           done < <(git ls-files -z)
 
@@ -246,6 +247,26 @@ jobs:
             printf '%s\n' 'rules:' '  unpinned-uses:' '    config:' '      policies:' '        "Official8B1T/*": ref-pin' > zizmor.yml
           )
           "$RUNNER_TEMP/zizmor" --no-progress --config "$RUNNER_TEMP/zizmor.yml" .
+
+      # Ruff's S rules are Bandit's, in one binary without pip. --isolated: a
+      # repo's own config must not weaken the scan. Left out, all noise in our
+      # command-line tools: S101 assert, S310 URL given by the operator, S603 and
+      # S607 any subprocess at all (shell=True is S602 and stays on).
+      - name: Python · Ruff
+        if: ${{ !cancelled() }}
+        env:
+          VERSION: 0.17.7
+          SHA256: 1dedddb9cf7cf14b1e15192a5b8fc916a0fcab9517ada3a1a861f9cbcdd3a3cf
+        run: |
+          set -euo pipefail
+          list="$RUNNER_TEMP/files.python"
+          if [[ ! -s "$list" ]]; then echo "No Python files."; exit 0; fi
+          cd "$RUNNER_TEMP"
+          curl -sSfL -o ruff.tar.gz "https://github.com/astral-sh/ruff/releases/download/${VERSION}/ruff-x86_64-unknown-linux-gnu.tar.gz"
+          echo "${SHA256}  ruff.tar.gz" | sha256sum -c -
+          tar -xzf ruff.tar.gz --strip-components=1 ruff-x86_64-unknown-linux-gnu/ruff
+          cd "$GITHUB_WORKSPACE"
+          xargs -0 "$RUNNER_TEMP/ruff" check --isolated --no-cache --select S --ignore S101,S310,S603,S607 --output-format github < "$list"
 
       # Every advisory counts. One that cannot be fixed yet is ignored by id with
       # a reason and ignoreUntil in an osv-scanner.toml next to its lock.
