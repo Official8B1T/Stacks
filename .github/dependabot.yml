@@ -1,6 +1,6 @@
 # ─────────────────────────────────────────────────────
 #   project · Stacks
-#   module  · dependabot.yml — keep SHA-pinned actions and web/a11y packages current
+#   module  · dependabot.yml — keep SHA-pinned actions and npm packages current
 #   author  · Jiří "8B1T" Lhotský
 # ─────────────────────────────────────────────────────
 # Actions are pinned to full commit SHAs (GitHub security hardening guide);
@@ -31,4 +31,15 @@ updates:
       default-days: 7
     groups:
       a11y:
+        patterns: ["*"]
+
+  # security/eslint, installed from the lock wherever the gate finds JavaScript
+  - package-ecosystem: npm
+    directory: /security/eslint
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      eslint:
         patterns: ["*"]

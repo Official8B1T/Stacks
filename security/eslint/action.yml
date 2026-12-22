@@ -1,0 +1,31 @@
+# ─────────────────────────────────────────────────────
+#   project · Stacks
+#   module  · security/eslint/action.yml — JavaScript security rules, same set for every repo
+#   author  · Jiří "8B1T" Lhotský
+# ─────────────────────────────────────────────────────
+# Versions come from package-lock.json (npm ci), Dependabot keeps them current.
+# --no-config-lookup: a repo's own config must not weaken the scan.
+# --max-warnings 0: ESLint only warns about a file it skipped, here it fails.
+
+name: JavaScript security
+description: ESLint with injection rules only, over the files named in a NUL-separated list
+
+inputs:
+  list:
+    description: file with NUL-separated paths, relative to the workspace
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: "24"
+
+    - shell: bash
+      run: npm ci --prefix "$GITHUB_ACTION_PATH" --no-audit --no-fund --ignore-scripts
+
+    - shell: bash
+      env:
+        LIST: ${{ inputs.list }}
+      run: xargs -0 "$GITHUB_ACTION_PATH/node_modules/.bin/eslint" --no-config-lookup --config "$GITHUB_ACTION_PATH/rules.mjs" --max-warnings 0 < "$LIST"
