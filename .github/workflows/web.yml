@@ -345,7 +345,7 @@ jobs:
           caller-workflow: ${{ github.workflow_ref }}
 
   # The fix PR's check runs by workflow_dispatch on its branch (a PR opened
-  # with GITHUB_TOKEN gets no run of its own); once `check` passed there, merge.
+  # with GITHUB_TOKEN gets only a run waiting for approval); once `check` passed there, merge.
   # NOTE · stacks/audit-oprava is the pre-rename branch, kept so a PR left on it still merges.
   merge-fix:
     needs: [check, security]
@@ -354,6 +354,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
+      actions: write # delete the PR's own run that waits for approval
     steps:
       - name: Merge the fix if it only touches composer.lock
         env:
@@ -367,6 +368,11 @@ jobs:
           if [ "$files" != "composer.lock" ]; then
             echo "::error::PR #$pr changes more than composer.lock, left for a human"; exit 1
           fi
+          # GitHub fails that waiting run once the branch is deleted, and a completed run cannot be cancelled; delete it, this run is the check
+          sha=$(gh pr view "$pr" --repo "$GITHUB_REPOSITORY" --json headRefOid --jq .headRefOid)
+          for run in $(gh run list --repo "$GITHUB_REPOSITORY" --commit "$sha" --event pull_request --status action_required --json databaseId --jq '.[].databaseId'); do
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/runs/$run" || echo "::warning::cannot delete run $run, it will show as failed"
+          done
           gh pr merge "$pr" --repo "$GITHUB_REPOSITORY" --squash --delete-branch
 
   # Shift-left: the server gets only what this gate passed. Moves branch
