@@ -221,6 +221,97 @@ jobs:
 
           exit $fail
 
+  # web/dast attacks every site's booted copy; it must find a planted
+  # reflected XSS, fail the gate on it, and fail closed when a scanner cannot
+  # finish, while report mode never blocks.
+  dast:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # no git operation needs the token after checkout
+
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2 (2.40.0)
+        with:
+          php-version: "8.4"
+          coverage: none
+
+      # runner awk (mawk on Ubuntu), not the gawk the script was written with
+      - name: Accepted list sets aside only what it names, with a reason
+        run: |
+          fail=0
+          printf 'ZAP\tMedium\t40018\tSQL Injection\thttp://h/ucet?x=1\nZAP\tMedium\t40018\tSQL Injection\thttp://h/kontakt\n' > f.tsv
+          printf '# c\n\n40018\t/ucet(\\?.*)?\tCSRF token checked\n99999\t/never\tgone\n' > ok.tsv
+          bash web/dast/accept.sh ok.tsv acc.tsv < f.tsv > kept.tsv 2> err.txt || { echo "FAIL  valid list exited $?"; fail=1; }
+          grep -q '/kontakt' kept.tsv && ! grep -q '/ucet' kept.tsv && echo "ok    named path set aside, other kept" || { echo "FAIL  kept:"; cat kept.tsv; fail=1; }
+          grep -q 'CSRF token checked' acc.tsv && echo "ok    reason travels with it" || { echo "FAIL  accepted:"; cat acc.tsv; fail=1; }
+          grep -q '^stale: 99999' err.txt && echo "ok    stale entry reported" || { echo "FAIL  stale missing"; fail=1; }
+          printf '40018\t/ucet.*\t \n' > bad.tsv
+          if bash web/dast/accept.sh bad.tsv acc2.tsv < f.tsv > /dev/null 2>&1; then echo "FAIL  line without reason passed"; fail=1; else echo "ok    line without reason fails"; fi
+          bash web/dast/accept.sh web/dast/accepted.txt acc3.tsv < /dev/null > /dev/null 2>&1 && echo "ok    Stack list parses" || { echo "FAIL  web/dast/accepted.txt malformed"; fail=1; }
+          exit $fail
+
+      - name: Offensive scan finds AND fails closed
+        run: |
+          (cd web/dast/tests && php -S 127.0.0.1:8902 > /dev/null 2>&1 &)
+          curl -sSf -o /dev/null --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:8902/
+          fail=0
+
+          if bash web/dast/dast.sh http://127.0.0.1:8902 gate > xss.out 2>&1; then echo "FAIL  planted XSS passed the gate"; fail=1; fi
+          if grep -q "Cross Site Scripting" xss.out; then
+            echo "ok    planted XSS reported and gate failed"
+          else
+            echo "FAIL  XSS missing from the report"; cat xss.out; fail=1
+          fi
+          if grep -q 'evidence=<form method="post"' xss.out && ! grep -q 'evidence=<form role="search"' xss.out; then
+            echo "ok    POST form without a token reported, search form not"
+          else
+            echo "FAIL  Anti-CSRF findings are off"; cat xss.out; fail=1
+          fi
+          if bash web/dast/dast.sh http://127.0.0.1:8902 gates > /dev/null; then echo "FAIL  mistyped mode passed"; fail=1; else echo "ok    mistyped mode fails"; fi
+          # nothing listens on 8903: no scan may pass as clean
+          if bash web/dast/dast.sh http://127.0.0.1:8903 gate > down.out 2>&1; then echo "FAIL  unreachable target passed the gate"; cat down.out; fail=1; else echo "ok    unreachable target fails the gate"; fi
+          bash web/dast/dast.sh http://127.0.0.1:8903 report > /dev/null 2>&1 || { echo "FAIL  report mode blocked"; fail=1; }
+          # target up, both scanners down: each is named, only the gate fails
+          mkdir broken
+          printf '#!/bin/bash\n[[ "$*" == *nuclei* ]] && exit 22\nexec /usr/bin/curl "$@"\n' > broken/curl
+          printf '#!/bin/bash\nexit 125\n' > broken/docker
+          chmod +x broken/*
+          if PATH="$PWD/broken:$PATH" bash web/dast/dast.sh http://127.0.0.1:8902 gate > dead.out 2>&1; then echo "FAIL  dead scanners passed the gate"; fail=1; fi
+          if grep -q "ZAP did not finish (exit 125)" dead.out && grep -q "Nuclei did not finish (exit 22)" dead.out; then echo "ok    dead scanners named and gate failed"; else echo "FAIL  dead scanners not named"; cat dead.out; fail=1; fi
+          PATH="$PWD/broken:$PATH" bash web/dast/dast.sh http://127.0.0.1:8902 report > /dev/null 2>&1 || { echo "FAIL  report mode blocked by dead scanners"; fail=1; }
+
+          exit $fail
+
+  # web/report closes its issue on a green main; a night without the scan must
+  # not close what the scan found.
+  report:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # no git operation needs the token after checkout
+
+      - name: Issue closes only when what opened it passed
+        run: |
+          mkdir bin
+          printf '#!/bin/bash\ncase "$2" in list) echo 7;; view) cat body.txt;; close) echo CLOSED;; esac\n' > bin/gh
+          chmod +x bin/gh
+          fail=0
+          try() { # <expected> <failed job> <dast result>
+            echo "- **web / $2** → krok: x" > body.txt
+            got=open
+            # NOTE · set here, a step env cannot override GITHUB_* (the runner ignores it)
+            GITHUB_EVENT_NAME=schedule GITHUB_REF_NAME=main PATH="$PWD/bin:$PATH" RESULT=success DAST=$3 bash web/report/report.sh | grep -q CLOSED && got=closed
+            if [ "$got" = "$1" ]; then echo "ok    $2 failed, dast now $3: $got"; else echo "FAIL  $2 failed, dast now $3: $got, expected $1"; fail=1; fi
+          }
+          try open dast skipped
+          try open dast cancelled
+          try closed dast success
+          try closed check skipped
+          exit $fail
+
   # security/eslint: every planted hole reported by name, clean code passes,
   # a file it would skip fails. The holes are written here, not committed, so
   # the gate and CodeQL do not report them in this repo.

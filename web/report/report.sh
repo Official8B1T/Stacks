@@ -9,7 +9,8 @@
 #   pull request         → comment on it
 #   main / nightly       → one open issue labelled "check-failed", closed on the next green run on main
 #   other branch         → comment on its PR, else the same issue
-# Env: GH_TOKEN, RESULT (failure|success), PR_NUMBER (pull_request only).
+# Env: GH_TOKEN, RESULT (failure|success), PR_NUMBER (pull_request only),
+#      DAST (that job's result; it is skipped most nights).
 
 set -euo pipefail
 
@@ -28,6 +29,14 @@ open_issue() {
 if [ "$RESULT" != failure ]; then
   if [ "$GITHUB_EVENT_NAME" != pull_request ] && [ "$GITHUB_REF_NAME" = main ]; then
     issue=$(open_issue)
+    # a run that did not scan proves nothing about a finding of the scan
+    if [ -n "$issue" ] && [ "${DAST:-}" != success ]; then
+      text=$(gh issue view "$issue" --repo "$repo" --json body,comments --jq '.body, .comments[].body')
+      if [[ "$text" == *'dast** → krok'* ]]; then
+        echo "issue #$issue holds a scan finding and this run did not scan, left open"
+        exit 0
+      fi
+    fi
     if [ -n "$issue" ]; then
       gh issue close "$issue" --repo "$repo" --comment "Kontrola na \`main\` znovu prošla. Běh: $run_url"
       echo "closed issue #$issue"

@@ -36,6 +36,14 @@ on:
         description: WCAG 2.2 AA check of every page — gate (fail), report (list only) or off
         type: string
         default: gate # all three sites at zero findings, 7. 11. 2026
+      dast:
+        description: offensive scan (ZAP + Nuclei) of the booted copy — gate (fail), report (list only) or off
+        type: string
+        default: gate # all three sites at zero real findings, 2026-12-22
+      dast-every:
+        description: when the nightly run scans — week (Mondays) or month (first Monday); a manual run always scans
+        type: string
+        default: month # weekly only while Actions minutes allow it (user, 2026-12-07); they do not: ~1,480 of 2,000 a month without scans (measured 2026-12-22)
     secrets:
       DEPLOY_URL:
         description: the site's git-content pull endpoint, without the secret
@@ -52,6 +60,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    outputs:
+      dast-due: ${{ steps.dast-due.outputs.due }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -112,6 +122,10 @@ jobs:
           SITE_TESTS: ${{ inputs.site-tests }}
         run: bash -c "$SITE_TESTS"
 
+      # Visitor input followed through the site's own PHP into HTML, a file, a request.
+      - name: PHP taint analysis
+        uses: $/web/taint
+
       # The client's colours in the Panel ride on Kirby's names; a Kirby
       # update that renames one fails here, not silently on the client.
       - name: Panel branding fits this Kirby
@@ -131,14 +145,8 @@ jobs:
           ' | tee urls.txt
           test -s urls.txt
 
-      - name: Boot the site
-        run: |
-          php -S 127.0.0.1:8900 kirby/router.php &> server.log &
-          for i in $(seq 1 30); do
-            curl -sSf -o /dev/null "http://127.0.0.1:8900/" && break
-            sleep 1
-          done
-          curl -sSf -o /dev/null "http://127.0.0.1:8900/"
+      - name: Boot the site (Apache + PHP-FPM)
+        uses: $/web/boot
 
       - name: Every URL answers as expected
         run: |
@@ -156,8 +164,11 @@ jobs:
           expect /panel 302
           expect /this-url-never-existed 404 # proves a broken site cannot pass
           expect /health 404 # answers only the monitor's token (site plugin health)
+          expect /.git/config 404 # .htaccess in force: the dot-file rule hands it to Kirby
+          expect /composer.json 404 # lists every package and version (.htaccess composer rule)
+          expect /composer.lock 404
           if [ "$errors" -gt 0 ]; then
-            echo "---- server.log ----"; cat server.log; exit 1
+            sudo tail -n 50 /var/log/apache2/error.log /var/log/php8.4-fpm.log; exit 1
           fi
 
       # 2026-09-20 regression: a server-wide CSP blanked the Panel.
@@ -174,6 +185,17 @@ jobs:
           else
             echo "ok    Panel keeps its own policy"
           fi
+          test "$errors" -eq 0
+
+      # The offensive scan accepts these two values on purpose (web/dast/accepted.txt),
+      # so it would not notice the headers gone; this does.
+      - name: Cross-origin headers
+        run: |
+          errors=0
+          headers=$(curl -sS -D - -o /dev/null "http://127.0.0.1:8900/" | tr -d '\r')
+          for want in "Cross-Origin-Opener-Policy: same-origin-allow-popups" "Cross-Origin-Resource-Policy: same-site"; do
+            if grep -qixF "$want" <<< "$headers"; then echo "ok    $want"; else echo "FAIL  missing $want"; errors=$((errors + 1)); fi
+          done
           test "$errors" -eq 0
 
       # 2026-09-14: a page answered 200 with its stylesheet gone.
@@ -208,6 +230,60 @@ jobs:
           base-url: http://127.0.0.1:8900
           urls: urls.txt
           mode: ${{ inputs.a11y }}
+
+      # Pushes and PRs never scan: job dast runs from the nightly schedule on the
+      # chosen cadence, or by hand. The nightly fix dispatches its own branch
+      # for a lock-only change; that is not a run by hand.
+      - name: Offensive scan due?
+        id: dast-due
+        if: inputs.dast != 'off'
+        env:
+          EVERY: ${{ inputs.dast-every }}
+        run: |
+          case "$EVERY" in week|month) ;; *) echo "::error::dast-every must be week or month, got '$EVERY'"; exit 1 ;; esac
+          due=false
+          case "$GITHUB_EVENT_NAME:$GITHUB_REF_NAME" in
+            workflow_dispatch:stacks/audit-*) ;;
+            workflow_dispatch:*) due=true ;;
+            schedule:*)
+              if [ "$(date -u +%u)" = 1 ] && { [ "$EVERY" = week ] || [ "$(date -u +%-d)" -le 7 ]; }; then due=true; fi ;;
+          esac
+          echo "due=$due" >> "$GITHUB_OUTPUT"
+          echo "Offensive scan due: $due ($GITHUB_EVENT_NAME on $GITHUB_REF_NAME, every $EVERY)"
+
+  # Real attacks on a copy booted here, never on production. A job of its own:
+  # it takes up to an hour and a half, and fix, merge-fix and deploy must not
+  # wait for it or fall with it. Only report does; it opens the issue.
+  dast:
+    needs: check
+    if: needs.check.outputs.dast-due == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 110 # above the scanners' own caps in dast.sh, so they report first
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # the attacked copy must not hold a token
+
+      # same platform as check
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2 (2.40.0)
+        with:
+          php-version: "8.4"
+          extensions: mbstring, gd, ctype, curl, dom, fileinfo, simplexml, zip${{ inputs.php-extensions != '' && format(', {0}', inputs.php-extensions) || '' }}
+          coverage: none
+
+      - name: Install from the lock
+        run: composer install --no-interaction --no-progress --prefer-dist
+
+      - name: Boot the site (Apache + PHP-FPM)
+        uses: $/web/boot
+
+      - name: Offensive scan (DAST)
+        uses: $/web/dast
+        with:
+          base-url: http://127.0.0.1:8900
+          mode: ${{ inputs.dast }}
 
   # Shared Code Security gate, same file every other repo calls.
   security:
@@ -371,7 +447,7 @@ jobs:
 
   # GitHub's failure e-mail says only "All jobs have failed"; this one says what.
   report:
-    needs: [check, security, merge, fix, merge-fix, deploy]
+    needs: [check, dast, security, merge, fix, merge-fix, deploy]
     if: always()
     runs-on: ubuntu-latest
     permissions:
@@ -383,4 +459,5 @@ jobs:
         with:
           token: ${{ github.token }}
           result: ${{ contains(needs.*.result, 'failure') && 'failure' || 'success' }}
+          dast: ${{ needs.dast.result }}
           pr-number: ${{ github.event.pull_request.number }}
