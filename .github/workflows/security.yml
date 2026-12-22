@@ -79,9 +79,9 @@ jobs:
           set -euo pipefail
           declare -A STATUS=(
             [secrets]="covered · gitleaks, whole history"
-            [php]="waiting · Psalm (taint) + Semgrep CE"
+            [php]="waiting · Psalm (taint)"
             [powershell]="covered · PSScriptAnalyzer, security rules"
-            [javascript]="waiting · Semgrep CE (rule licence unverified); CodeQL in public repos"
+            [javascript]="waiting · tool not chosen (Semgrep's rule licence rules it out); CodeQL in public repos"
             [python]="covered · Ruff, security rules (S)"
             [shell]="covered · shellcheck, warning and above"
             [github-actions]="covered · zizmor; CodeQL in public repos"
