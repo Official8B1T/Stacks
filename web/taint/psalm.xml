@@ -1,0 +1,18 @@
+<?xml version="1.0"?>
+<!-- ─────────────────────────────────────────────────── -->
+<!--   project · Stacks -->
+<!--   module  · web/taint/psalm.xml — site/ only; Kirby is read for types, not judged -->
+<!--   author  · Jiří "8B1T" Lhotský -->
+<!-- ─────────────────────────────────────────────────── -->
+<psalm errorLevel="8" resolveFromConfigFile="false" autoloader="vendor/autoload.php" findUnusedCode="false" findUnusedBaselineEntry="false">
+  <projectFiles>
+    <directory name="site"/>
+    <ignoreFiles allowMissingFiles="true"><directory name="site/cache"/></ignoreFiles>
+  </projectFiles>
+  <globals>
+    <var name="kirby" type="Kirby\Cms\App"/>
+    <var name="site" type="Kirby\Cms\Site"/>
+    <var name="page" type="Kirby\Cms\Page"/>
+  </globals>
+  <stubs><file name="@HERE@/kirby.stub.php"/></stubs>
+</psalm>

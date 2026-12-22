@@ -1,0 +1,12 @@
+{
+  "name": "stacks-security-eslint",
+  "private": true,
+  "description": "JavaScript security rules of the Code Security gate; see rules.mjs",
+  "type": "module",
+  "license": "UNLICENSED",
+  "dependencies": {
+    "eslint": "10.17.0",
+    "eslint-plugin-no-unsanitized": "4.1.5",
+    "eslint-plugin-security": "4.2.1"
+  }
+}

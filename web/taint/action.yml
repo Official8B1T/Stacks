@@ -1,0 +1,24 @@
+# ─────────────────────────────────────────────────────
+#   project · Stacks
+#   module  · web/taint/action.yml — visitor input reaching a dangerous call in the site's PHP
+#   author  · Jiří "8B1T" Lhotský
+# ─────────────────────────────────────────────────────
+# Psalm's taint analysis over site/. Expects checkout, PHP 8.4 and composer
+# install done by the calling job. The phar is pinned by version and checksum
+# (GitHub asset digest, checked 2026-12-22) and bumped by hand.
+
+name: Web Stack taint analysis
+description: fails when visitor input reaches HTML, a shell, a file, a header or a request unescaped
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        VERSION: 7.40.0
+        SHA256: 50bc37983e5070bbf8071428e0667e88a86a7b2b8176769c64880d13e4ecde90
+      run: |
+        set -euo pipefail
+        curl -sSfL -o "$RUNNER_TEMP/psalm.phar" "https://github.com/vimeo/psalm/releases/download/${VERSION}/psalm.phar"
+        echo "${SHA256}  $RUNNER_TEMP/psalm.phar" | sha256sum -c -
+        python3 "$GITHUB_ACTION_PATH/taint.py" "$RUNNER_TEMP/psalm.phar" "$RUNNER_TEMP"

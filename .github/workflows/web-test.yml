@@ -1,6 +1,6 @@
 # ─────────────────────────────────────────────────────
 #   project · Stacks
-#   module  · web-test.yml — proves the Web Stack audit can pass AND fail
+#   module  · web-test.yml — proves every shared check can pass AND fail
 #   author  · Jiří "8B1T" Lhotský
 # ─────────────────────────────────────────────────────
 # Every site's gate depends on web/audit, so a change to it must show
@@ -302,4 +302,118 @@ jobs:
           try open dast cancelled
           try closed dast success
           try closed check skipped
+          exit $fail
+
+  # security/eslint: every planted hole reported by name, clean code passes,
+  # a file it would skip fails. The holes are written here, not committed, so
+  # the gate and CodeQL do not report them in this repo.
+  eslint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # no git operation needs the token after checkout
+
+      - name: Plant files
+        run: |
+          mkdir -p t/node_modules
+          cat > t/bad.js <<'JS'
+          export function a(x) { document.body.innerHTML = x; }
+          export function b(x) { document.write(x); }
+          export function c(x) { x.insertAdjacentHTML("beforeend", x.value); }
+          export function d(x) { eval(x); }
+          export function e(x) { window.eval(x); }
+          export function f() { setTimeout("alert(1)", 1); }
+          export function g() { window.setTimeout("alert(1)", 1); }
+          export function h(x) { return new Function(x); }
+          export function i(x) { require("child_process").exec("ls " + x); }
+          export function j(x) { return /(a+)+$/.test(x); }
+          export const k = "javascript:alert(1)";
+          JS
+          echo 'export function a(x) { document.body.textContent = x; }' > "t/ok file.js"
+          echo 'eval(process.argv[2]);' > t/tool
+          cp "t/ok file.js" t/node_modules/skipped.js
+          printf 't/ok file.js\0' > ok.list
+
+      - name: Clean file passes
+        uses: $/security/eslint
+        with:
+          list: ok.list
+
+      - name: Every planted hole fails
+        run: |
+          check="security/eslint/node_modules/.bin/eslint --no-config-lookup --config security/eslint/rules.mjs --max-warnings 0"
+          fail=0
+
+          if $check --format json t/bad.js > bad.json; then echo "FAIL  planted holes passed"; fail=1; fi
+          missed=$(jq -r '[.[0].messages[].line] as $hit | [range(1; 12)] - $hit | join(" ")' bad.json)
+          if [[ -z $missed ]]; then echo "ok    all 11 holes reported"; else echo "FAIL  lines missed: $missed"; fail=1; fi
+
+          for f in t/tool t/node_modules/skipped.js; do
+            if $check "$f"; then echo "FAIL  $f passed"; fail=1; else echo "ok    $f failed"; fi
+          done
+
+          exit $fail
+
+  # web/taint: a small Kirby site, one state per verdict. Kirby comes fresh
+  # from Packagist, so this run also shows when the stub no longer fits it.
+  taint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # no git operation needs the token after checkout
+
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2 (2.40.0)
+        with:
+          php-version: "8.4"
+          extensions: mbstring, gd, ctype, curl, dom, fileinfo, simplexml, zip, intl
+          coverage: none
+
+      - name: Make a site
+        run: |
+          echo '{"config": {"allow-plugins": {"getkirby/composer-installer": true}}}' > composer.json
+          composer require --no-interaction --no-progress "getkirby/cms:^6.0"
+          mkdir -p site/templates/emails
+          echo '<p><?= esc(get("a")) ?></p>' > site/templates/default.php
+
+      - name: Clean site passes
+        uses: $/web/taint
+
+      - name: Every verdict on a known input
+        run: |
+          fail=0
+
+          expect() {
+            want=$1 what=$2
+            python3 web/taint/taint.py "$RUNNER_TEMP/psalm.phar" "$RUNNER_TEMP" > out.txt 2>&1 && got=0 || got=$?
+            if [[ $got -ne $want ]]; then
+              echo "FAIL  $what → $got, expected $want"; cat out.txt; fail=1
+            else
+              echo "ok    $what → $got"
+            fi
+            [[ ! -e site/taint-canary.php ]] || { echo "FAIL  canary left behind"; fail=1; }
+          }
+
+          hole='<p><?= get("a") ?></p>'
+          echo "$hole" > site/templates/hole.php;            expect 1 "unescaped input"
+          grep -q "site/templates/hole.php:1 " out.txt || { echo "FAIL  hole not named"; cat out.txt; fail=1; }
+          echo '<?php /** @psalm-suppress TaintedInput -- test */ echo get("a");' > site/templates/hole.php
+          expect 0 "exception with a reason"
+          echo '<?php if (get("a") === "b") { echo "b"; }' > site/templates/hole.php
+          expect 0 "plain comparison with input"
+          echo '<?php if (' > site/templates/hole.php;       expect 1 "file that does not parse"
+          rm site/templates/hole.php
+
+          echo "$hole" > site/templates/emails/order.php;      expect 0 "plain text email"
+          echo "$hole" > site/templates/emails/order.html.php; expect 1 "HTML email"
+          rm site/templates/emails/order*.php
+
+          cp web/taint/kirby.stub.php stub.bak
+          echo '<?php' > web/taint/kirby.stub.php;           expect 2 "stub that no longer fits Kirby"
+          mv stub.bak web/taint/kirby.stub.php
+          mv vendor/autoload.php autoload.bak;               expect 2 "site without composer install"
+          mv autoload.bak vendor/autoload.php
+          expect 0 "clean site again"
+
           exit $fail
