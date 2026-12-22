@@ -4,14 +4,14 @@
 #   module  · web/dast/dast.sh — offensive scan of a running site: ZAP active scan + Nuclei
 #   author  · Jiří "8B1T" Lhotský
 # ─────────────────────────────────────────────────────
-# Usage: dast.sh <base-url> <gate|report> [accepted.tsv]   (needs docker, jq, curl, unzip, RUNNER_TEMP)
+# Usage: dast.sh <base-url> <gate|report> [accepted.txt]   (needs docker, jq, curl, unzip, RUNNER_TEMP)
 # ZAP spiders the site and attacks every request it found (injection, XSS,
 # path traversal …); Nuclei probes known CVEs and misconfigurations.
 # WARN · real attacks: point it only at a copy booted for this run, never at
 #        production — our own scan from outside looks like an intrusion.
 # NOTE · gate fails on any finding of low risk or above and on a scanner that
 #        did not finish; report lists the same and always passes.
-# NOTE · known false positives are set aside by the Stack's accepted.tsv
+# NOTE · known false positives are set aside by the Stack's accepted.txt
 #        and the site's own list (see accept.sh); they stay listed in the
 #        summary with their reason.
 set -euo pipefail
@@ -44,9 +44,9 @@ fi
 # ZAP caps its own active scan, so it still writes the report; the shell
 # timeout is only the last resort for a ZAP that hangs.
 zap=0
-timeout --signal=KILL 55m docker run --rm --name dast-zap --network host -v "$work:/zap/wrk:rw" "$ZAP_IMAGE" \
+timeout --signal=KILL 70m docker run --rm --name dast-zap --network host -v "$work:/zap/wrk:rw" "$ZAP_IMAGE" \
   zap-full-scan.py -t "$base" -m 2 -J zap.json -s -d \
-  -z "-config scanner.maxRuleDurationInMins=15 -config scanner.maxScanDurationInMins=45" \
+  -z "-config scanner.maxRuleDurationInMins=15 -config scanner.maxScanDurationInMins=60" \
   > "$work/zap.log" 2>&1 || zap=$?
 docker rm -f dast-zap > /dev/null 2>&1 || true # timeout kills the client; the container would attack on
 zap_found=0
@@ -110,7 +110,7 @@ acc_error=""
 : > "$work/acc.stack.tsv"
 : > "$work/acc.site.tsv"
 cat "$work/zap.inst.tsv" "$work/nuc.inst.tsv" > "$work/all.tsv"
-if bash "$(dirname "$0")/accept.sh" "$(dirname "$0")/accepted.tsv" "$work/acc.stack.tsv" \
+if bash "$(dirname "$0")/accept.sh" "$(dirname "$0")/accepted.txt" "$work/acc.stack.tsv" \
     < "$work/all.tsv" > "$work/kept.stack.tsv" 2> "$work/accept.stack.err" \
   && bash "$(dirname "$0")/accept.sh" "$acc_site" "$work/acc.site.tsv" \
     < "$work/kept.stack.tsv" > "$work/kept.tsv" 2> "$work/accept.err"; then

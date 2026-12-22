@@ -3,7 +3,7 @@
 #   module  · web/dast/action.yml — offensive scan (DAST) of a running Web Stack site
 #   author  · Jiří "8B1T" Lhotský
 # ─────────────────────────────────────────────────────
-# Expects the site already booted (web.yml → check) and attacks only that copy.
+# Expects the site already booted (web/boot) and attacks only that copy.
 # Scanner pins live in dast.sh, the one place the self-test also reads.
 
 name: Web Stack offensive scan
@@ -20,7 +20,7 @@ inputs:
   accepted:
     description: the site's known false positives, "rule<TAB>path regex<TAB>reason" per line (see accept.sh)
     required: false
-    default: .github/dast-accepted.tsv
+    default: .github/dast-accepted.txt
 
 runs:
   using: composite

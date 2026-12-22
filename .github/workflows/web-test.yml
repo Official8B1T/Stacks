@@ -249,7 +249,7 @@ jobs:
           grep -q '^stale: 99999' err.txt && echo "ok    stale entry reported" || { echo "FAIL  stale missing"; fail=1; }
           printf '40018\t/ucet.*\t \n' > bad.tsv
           if bash web/dast/accept.sh bad.tsv acc2.tsv < f.tsv > /dev/null 2>&1; then echo "FAIL  line without reason passed"; fail=1; else echo "ok    line without reason fails"; fi
-          bash web/dast/accept.sh web/dast/accepted.tsv acc3.tsv < /dev/null > /dev/null 2>&1 && echo "ok    Stack list parses" || { echo "FAIL  web/dast/accepted.tsv malformed"; fail=1; }
+          bash web/dast/accept.sh web/dast/accepted.txt acc3.tsv < /dev/null > /dev/null 2>&1 && echo "ok    Stack list parses" || { echo "FAIL  web/dast/accepted.txt malformed"; fail=1; }
           exit $fail
 
       - name: Offensive scan finds AND fails closed
