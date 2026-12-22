@@ -6,7 +6,9 @@
 # Usage: python3 taint.py <psalm.phar> <temp dir>, in the site's root.
 # Exit 0 clean, 1 findings, 2 the analysis did not work (fail closed).
 # A false positive is silenced where it is reported, with a reason:
-#   /** @psalm-suppress TaintedSSRF -- why it is safe */
+#   /** @psalm-suppress TaintedInput -- why it is safe */
+# NOTE · only TaintedInput works, Psalm ignores a specific type (TaintedHtml …)
+#        here; it silences every taint passing through that one statement.
 # NOTE · data handed from a controller to a template in an array is not
 #        followed; escaping in templates stays the author's job.
 
@@ -44,7 +46,12 @@ if run.returncode not in (0, 2) or not report.exists():
     print(f"::error title=Taint analysis::Psalm did not finish (exit {run.returncode})")
     sys.exit(2)
 
-issues = [i for i in json.loads(report.read_text("utf-8")) if i["type"].startswith("Tainted") or i["type"] == "ParseError"]
+# TaintedTimingComparison fires on any == with visitor input (a chosen option, an
+# empty field), secret or not; secrets are compared with hash_equals()
+issues = [
+    i for i in json.loads(report.read_text("utf-8"))
+    if i["type"] == "ParseError" or (i["type"].startswith("Tainted") and i["type"] != "TaintedTimingComparison")
+]
 name = canary.as_posix()
 caught = {i["line_from"] for i in issues if i["file_name"] == name}
 planted = {n for n, line in enumerate((here / "canary.php").read_text("utf-8").splitlines(), 1) if "// caught" in line}

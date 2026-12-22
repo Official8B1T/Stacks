@@ -21,5 +21,5 @@ file_put_contents('/tmp/' . get('a'), 'x'); // caught
 header('Location: ' . get('a')); // caught
 echo esc(get('a'));
 echo htmlspecialchars((string) get('a'));
-/** @psalm-suppress TaintedHtml, TaintedTextWithQuotes -- proves an exception works */
+/** @psalm-suppress TaintedInput -- proves an exception works */
 echo get('a');

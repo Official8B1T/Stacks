@@ -253,7 +253,7 @@ jobs:
           printf 't/ok file.js\0' > ok.list
 
       - name: Clean file passes
-        uses: ./security/eslint
+        uses: $/security/eslint
         with:
           list: ok.list
 
@@ -295,7 +295,7 @@ jobs:
           echo '<p><?= esc(get("a")) ?></p>' > site/templates/default.php
 
       - name: Clean site passes
-        uses: ./web/taint
+        uses: $/web/taint
 
       - name: Every verdict on a known input
         run: |
@@ -315,8 +315,10 @@ jobs:
           hole='<p><?= get("a") ?></p>'
           echo "$hole" > site/templates/hole.php;            expect 1 "unescaped input"
           grep -q "site/templates/hole.php:1 " out.txt || { echo "FAIL  hole not named"; cat out.txt; fail=1; }
-          echo '<?php /** @psalm-suppress TaintedHtml, TaintedTextWithQuotes -- test */ echo get("a");' > site/templates/hole.php
+          echo '<?php /** @psalm-suppress TaintedInput -- test */ echo get("a");' > site/templates/hole.php
           expect 0 "exception with a reason"
+          echo '<?php if (get("a") === "b") { echo "b"; }' > site/templates/hole.php
+          expect 0 "plain comparison with input"
           echo '<?php if (' > site/templates/hole.php;       expect 1 "file that does not parse"
           rm site/templates/hole.php
 
