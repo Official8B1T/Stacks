@@ -10,6 +10,8 @@
 # Slice 2: coverage map — every tracked file is code with a known status or
 # data; anything else (a new language, ecosystem or build file) fails the run.
 # Slice 3: scanners per class — shellcheck, PSScriptAnalyzer, zizmor.
+# Slice 4: dependencies — OSV-Scanner for npm, composer audit for site locks.
+# Slice 5: Python — Ruff's security rules.
 # WARN · a known, rotated finding is silenced by its fingerprint in the repo's
 #        .gitleaksignore, never by weakening the scan or the exit code.
 # NOTE · access: repo settings → Actions → Access → "Accessible from
@@ -77,24 +79,39 @@ jobs:
           set -euo pipefail
           declare -A STATUS=(
             [secrets]="covered · gitleaks, whole history"
-            [php]="waiting · Psalm (taint) + Semgrep CE"
+            [php]="waiting · Psalm (taint)"
             [powershell]="covered · PSScriptAnalyzer, security rules"
-            [javascript]="waiting · Semgrep CE (rule licence unverified); CodeQL in public repos"
-            [python]="waiting · bandit or Semgrep CE"
+            [javascript]="waiting · tool not chosen (Semgrep's rule licence rules it out); CodeQL in public repos"
+            [python]="covered · Ruff, security rules (S)"
             [shell]="covered · shellcheck, warning and above"
             [github-actions]="covered · zizmor; CodeQL in public repos"
-            [deps-composer]="waiting · OSV-Scanner; sites run composer audit in check"
-            [deps-npm]="waiting · OSV-Scanner"
+            [deps-composer]="covered · composer audit in the site's check, nightly"
+            [deps-npm]="covered · OSV-Scanner"
+            [deps-fixture]="test input of web/audit, never installed"
           )
           DATA=" md txt json yml yaml lock css html htm svg png jpg jpeg webp gif ico avif woff woff2 ttf otf eot pdf xml csv toml ini conf htaccess editorconfig gitattributes gitignore gitleaksignore xlsx docx pptx mp3 mp4 webm "
 
+          # Only web.yml audits composer.lock, and only the one in the root.
+          # NOTE · OSV is no substitute: its Packagist data lacked advisories
+          #        Packagist had listed for 5 to 7 weeks (measured 2026-12-22).
+          site=false
+          if grep -qsE '^[^#]*uses: *Official8B1T/Stacks/\.github/workflows/web\.yml@' .github/workflows/*; then site=true; fi
+
           classify() {
-            local path=$1 base=${1##*/} ext first interp
+            local path=$1 base=${1##*/} ext first interp lock
             case "$path" in .github/workflows/*.yml|.github/workflows/*.yaml) echo github-actions; return ;; esac
+            case "$GITHUB_REPOSITORY:$path" in Official8B1T/Stacks:web/audit/tests/*/composer.*) echo deps-fixture; return ;; esac
             case "$base" in
               action.yml|action.yaml) echo github-actions; return ;;  # composite actions run steps too
-              composer.json|composer.lock) echo deps-composer; return ;;
-              package.json|package-lock.json|npm-shrinkwrap.json|yarn.lock|pnpm-lock.yaml) echo deps-npm; return ;;
+              composer.json|composer.lock)
+                if [[ $site == true && ( "$base" == composer.json || "$path" == composer.lock ) ]]; then echo deps-composer; else echo deps-composer-unaudited; fi
+                return ;;
+              package.json)
+                for lock in package-lock.json npm-shrinkwrap.json yarn.lock pnpm-lock.yaml; do
+                  if [[ -f "${path%package.json}$lock" ]]; then echo deps-npm; return; fi
+                done
+                echo deps-npm-unlocked; return ;;
+              package-lock.json|npm-shrinkwrap.json|yarn.lock|pnpm-lock.yaml) echo deps-npm; return ;;
               requirements*.txt|Pipfile|Pipfile.lock|pyproject.toml|poetry.lock) echo deps-pip; return ;;
               go.mod|go.sum) echo deps-go; return ;;
               Gemfile|Gemfile.lock) echo deps-ruby; return ;;
@@ -132,7 +149,10 @@ jobs:
             class=$(classify "$file")
             COUNT[$class]=$(( ${COUNT[$class]:-0} + 1 ))
             : "${EXAMPLE[$class]:=${file//[[:cntrl:]]/?}}"  # a newline in a name must not start a workflow command
-            case "$class" in shell|powershell) printf './%s\0' "$file" >> "$RUNNER_TEMP/files.$class" ;; esac  # ./ : a name never reads as an option
+            case "$class:$file" in
+              deps-npm:*package.json) ;;  # its lock is what gets scanned
+              shell:*|powershell:*|python:*|deps-npm:*) printf './%s\0' "$file" >> "$RUNNER_TEMP/files.$class" ;;  # ./ : a name never reads as an option
+            esac
           done < <(git ls-files -z)
 
           {
@@ -227,3 +247,41 @@ jobs:
             printf '%s\n' 'rules:' '  unpinned-uses:' '    config:' '      policies:' '        "Official8B1T/*": ref-pin' > zizmor.yml
           )
           "$RUNNER_TEMP/zizmor" --no-progress --config "$RUNNER_TEMP/zizmor.yml" .
+
+      # Ruff's S rules are Bandit's, in one binary without pip. --isolated: a
+      # repo's own config must not weaken the scan. Left out, all noise in our
+      # command-line tools: S101 assert, S310 URL given by the operator, S603 and
+      # S607 any subprocess at all (shell=True is S602 and stays on).
+      - name: Python · Ruff
+        if: ${{ !cancelled() }}
+        env:
+          VERSION: 0.17.7
+          SHA256: 1dedddb9cf7cf14b1e15192a5b8fc916a0fcab9517ada3a1a861f9cbcdd3a3cf
+        run: |
+          set -euo pipefail
+          list="$RUNNER_TEMP/files.python"
+          if [[ ! -s "$list" ]]; then echo "No Python files."; exit 0; fi
+          cd "$RUNNER_TEMP"
+          curl -sSfL -o ruff.tar.gz "https://github.com/astral-sh/ruff/releases/download/${VERSION}/ruff-x86_64-unknown-linux-gnu.tar.gz"
+          echo "${SHA256}  ruff.tar.gz" | sha256sum -c -
+          tar -xzf ruff.tar.gz --strip-components=1 ruff-x86_64-unknown-linux-gnu/ruff
+          cd "$GITHUB_WORKSPACE"
+          xargs -0 "$RUNNER_TEMP/ruff" check --isolated --no-cache --select S --ignore S101,S310,S603,S607 --output-format github < "$list"
+
+      # Every advisory counts. One that cannot be fixed yet is ignored by id with
+      # a reason and ignoreUntil in an osv-scanner.toml next to its lock.
+      - name: npm dependencies · OSV-Scanner
+        if: ${{ !cancelled() }}
+        env:
+          VERSION: 2.7.1
+          SHA256: fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8
+        run: |
+          set -euo pipefail
+          list="$RUNNER_TEMP/files.deps-npm"
+          if [[ ! -s "$list" ]]; then echo "No npm locks."; exit 0; fi
+          curl -sSfL -o "$RUNNER_TEMP/osv-scanner" "https://github.com/google/osv-scanner/releases/download/v${VERSION}/osv-scanner_linux_amd64"
+          echo "${SHA256}  $RUNNER_TEMP/osv-scanner" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/osv-scanner"
+          args=()
+          while IFS= read -r -d '' lock; do args+=(--lockfile "$lock"); done < "$list"
+          "$RUNNER_TEMP/osv-scanner" scan source "${args[@]}"
