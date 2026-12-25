@@ -349,8 +349,13 @@ jobs:
 
           main=$(gh api "$repo/commits/main" --jq .sha)
           if [ -n "$CHECKED" ] && [ "$main" != "$CHECKED" ]; then
-            echo "::notice::main moved to ${main:0:7} after this run checked ${CHECKED:0:7}; that push deploys from its own run"
-            exit 0
+            # a push of content/ alone starts no run (paths-ignore in the site), so nobody else would deploy this commit
+            code=$(gh api "$repo/compare/$CHECKED...$main" --jq '[.files[].filename | select(startswith("content/") | not)] | length')
+            if [ "$code" -gt 0 ]; then
+              echo "::notice::main moved to ${main:0:7} after this run checked ${CHECKED:0:7}; that push deploys from its own run"
+              exit 0
+            fi
+            main=$CHECKED
           fi
 
           # force=false: only a fast-forward moves it, a rewritten main fails here instead of deploying
