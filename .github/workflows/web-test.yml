@@ -112,6 +112,8 @@ jobs:
           grep -q "DNS: stacks-monitor-test.invalid" out.txt || { echo "FAIL  DNS reason missing"; fail=1; }
           grep -q "nepřijímá spojení" out.txt || { echo "FAIL  refused reason missing"; fail=1; }
           step "OK healthy ALERT no-dns ALERT refused" 2
+          # PHP reads "$fails×" as one variable name and prints nothing
+          grep -q "^ALERT no-dns (2× since" out.txt || { echo "FAIL  alert does not say how many checks failed"; cat out.txt; fail=1; }
 
           # the broken sites come back: point them at the healthy URL
           sed -i 's#https://stacks-monitor-test.invalid/#https://example.com/#; s#https://127.0.0.1:9/#https://example.com/#' web/monitor/tests/sites.json
