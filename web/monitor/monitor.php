@@ -229,12 +229,12 @@ foreach ($sites as $s) {
         echo "FAIL $web ($fails/" . ALERT_AFTER . ")\n";
         continue;
     }
-    echo "ALERT $web ($fails× since " . date('H:i', $since) . ")\n";
+    echo "ALERT $web ({$fails}× since " . date('H:i', $since) . ")\n";
     if ($act && openIssue($s['repo'], $web) === null) {
         $repo = escapeshellarg($s['repo']);
         gh('label create ' . LABEL . " --repo $repo --color b60205 --description \"Web neodpovídá (monitor Stacks)\" --force");
         gh("issue create --repo $repo --label " . LABEL . ' --title ' . escapeshellarg("Výpadek: $web") . ' --body ' . escapeshellarg(
-            "**$web neodpovídá správně** od " . date('j. n. H:i', $since) . ", ověřeno $fails× po sobě (poslední kontrola " . date('H:i', $now) . ").\n\n"
+            "**$web neodpovídá správně** od " . date('j. n. H:i', $since) . ", ověřeno {$fails}× po sobě (poslední kontrola " . date('H:i', $now) . ").\n\n"
             . "Co nejde:\n" . implode("\n", array_map(fn ($p) => "- $p", $problems)) . "\n\n"
             . "Issue se zavře samo, až web zase odpoví.\n\nMonitor: Official8B1T/Stacks, běh: $runUrl"
         ));
