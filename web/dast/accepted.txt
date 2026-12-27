@@ -1,0 +1,15 @@
+# ─────────────────────────────────────────────────────
+#   project · Stacks
+#   module  · web/dast/accepted.txt — false positives every Web Stack site shares
+#   author  · Jiří "8B1T" Lhotský
+# ─────────────────────────────────────────────────────
+# Format and matching: accept.sh. Only what holds for any site on this Stack,
+# whatever its content; a site's own choices go to its .github/dast-accepted.txt.
+# Entries here need not hit every site, so they never warn as stale.
+40038	.*	X-Original-URL is read by neither Apache nor Kirby 6 (src/Http/Environment.php uses REQUEST_URI); / answers 200 with or without it
+40025-2	.*	the "proxy" is the CI Apache itself; production fronts it with nginx, which TRACE/TRACK never reach (TraceEnable Off)
+90004-1	.*	CORP same-site is the Stack's choice, ZAP wants same-origin; its presence is checked in web.yml → Cross-origin headers
+90004-2	.*	COEP left out on purpose: require-corp would block the embedded maps
+90004-3	.*	COOP same-origin-allow-popups is the Stack's choice, payment and sign-in windows need it; its presence is checked in web.yml → Cross-origin headers
+90027	.*	says only that a response is the same without the session cookie, which is right for public pages and static files
+10096	.*	the "timestamp" is ?v=<mtime> on our own assets, a cache buster that says nothing secret

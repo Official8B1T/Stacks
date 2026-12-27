@@ -12,6 +12,7 @@
 # Slice 3: scanners per class — shellcheck, PSScriptAnalyzer, zizmor.
 # Slice 4: dependencies — OSV-Scanner for npm, composer audit for site locks.
 # Slice 5: Python — Ruff's security rules.
+# Slice 6: JavaScript — ESLint's injection rules; PHP — Psalm in a site's check.
 # WARN · a known, rotated finding is silenced by its fingerprint in the repo's
 #        .gitleaksignore, never by weakening the scan or the exit code.
 # NOTE · access: repo settings → Actions → Access → "Accessible from
@@ -75,13 +76,14 @@ jobs:
       # the run summary; "waiting" means present before the gate, scanner planned.
       # NOTE · adding a scanner = its step below + flip its STATUS line to covered.
       - name: Map tracked files to scanners
+        id: map
         run: |
           set -euo pipefail
           declare -A STATUS=(
             [secrets]="covered · gitleaks, whole history"
-            [php]="waiting · Psalm (taint)"
+            [php]="covered · Psalm, taint analysis in the site's check"
             [powershell]="covered · PSScriptAnalyzer, security rules"
-            [javascript]="waiting · tool not chosen (Semgrep's rule licence rules it out); CodeQL in public repos"
+            [javascript]="covered · ESLint, injection rules; CodeQL in public repos"
             [python]="covered · Ruff, security rules (S)"
             [shell]="covered · shellcheck, warning and above"
             [github-actions]="covered · zizmor; CodeQL in public repos"
@@ -96,6 +98,7 @@ jobs:
           #        Packagist had listed for 5 to 7 weeks (measured 2026-12-22).
           site=false
           if grep -qsE '^[^#]*uses: *Official8B1T/Stacks/\.github/workflows/web\.yml@' .github/workflows/*; then site=true; fi
+          if [[ $site == false ]]; then STATUS[php]="waiting · Psalm runs only in a site's check"; fi
 
           classify() {
             local path=$1 base=${1##*/} ext first interp lock
@@ -151,7 +154,7 @@ jobs:
             : "${EXAMPLE[$class]:=${file//[[:cntrl:]]/?}}"  # a newline in a name must not start a workflow command
             case "$class:$file" in
               deps-npm:*package.json) ;;  # its lock is what gets scanned
-              shell:*|powershell:*|python:*|deps-npm:*) printf './%s\0' "$file" >> "$RUNNER_TEMP/files.$class" ;;  # ./ : a name never reads as an option
+              shell:*|powershell:*|python:*|javascript:*|deps-npm:*) printf './%s\0' "$file" >> "$RUNNER_TEMP/files.$class" ;;  # ./ : a name never reads as an option
             esac
           done < <(git ls-files -z)
 
@@ -161,6 +164,7 @@ jobs:
             echo "|---|---|---|"
             echo "| secrets | all | ${STATUS[secrets]} |"
           } >> "$GITHUB_STEP_SUMMARY"
+          echo "javascript=${COUNT[javascript]:-0}" >> "$GITHUB_OUTPUT"
           uncovered=0
           mapfile -t classes < <(printf '%s\n' "${!COUNT[@]}" | sort)
           for class in "${classes[@]}"; do
@@ -267,6 +271,14 @@ jobs:
           tar -xzf ruff.tar.gz --strip-components=1 ruff-x86_64-unknown-linux-gnu/ruff
           cd "$GITHUB_WORKSPACE"
           xargs -0 "$RUNNER_TEMP/ruff" check --isolated --no-cache --select S --ignore S101,S310,S603,S607 --output-format github < "$list"
+
+      # Skipped only on a counted zero: a map that died leaves no count and no
+      # list, and the action then fails.
+      - name: JavaScript · ESLint
+        if: ${{ !cancelled() && steps.map.outputs.javascript != '0' }}
+        uses: $/security/eslint
+        with:
+          list: ${{ runner.temp }}/files.javascript
 
       # Every advisory counts. One that cannot be fixed yet is ignored by id with
       # a reason and ignoreUntil in an osv-scanner.toml next to its lock.

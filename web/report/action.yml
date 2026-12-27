@@ -14,6 +14,10 @@ inputs:
   result:
     description: failure or success of the run's other jobs
     required: true
+  dast:
+    description: result of the offensive scan job; only its success closes an issue the scan opened
+    required: false
+    default: ""
   pr-number:
     description: pull request number on pull_request events
     required: false
@@ -26,5 +30,6 @@ runs:
       env:
         GH_TOKEN: ${{ inputs.token }}
         RESULT: ${{ inputs.result }}
+        DAST: ${{ inputs.dast }}
         PR_NUMBER: ${{ inputs.pr-number }}
       run: bash "$GITHUB_ACTION_PATH/report.sh"

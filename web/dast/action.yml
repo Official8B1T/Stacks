@@ -1,0 +1,33 @@
+# ─────────────────────────────────────────────────────
+#   project · Stacks
+#   module  · web/dast/action.yml — offensive scan (DAST) of a running Web Stack site
+#   author  · Jiří "8B1T" Lhotský
+# ─────────────────────────────────────────────────────
+# Expects the site already booted (web/boot) and attacks only that copy.
+# Scanner pins live in dast.sh, the one place the self-test also reads.
+
+name: Web Stack offensive scan
+description: ZAP spider + active scan and Nuclei templates against a running site
+
+inputs:
+  base-url:
+    description: where the site answers, e.g. http://127.0.0.1:8900
+    required: true
+  mode:
+    description: gate (fail on any finding of low risk or above) or report (list only)
+    required: false
+    default: report
+  accepted:
+    description: the site's known false positives, "rule<TAB>path regex<TAB>reason" per line (see accept.sh)
+    required: false
+    default: .github/dast-accepted.txt
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        BASE_URL: ${{ inputs.base-url }}
+        MODE: ${{ inputs.mode }}
+        ACCEPTED: ${{ inputs.accepted }}
+      run: bash "$GITHUB_ACTION_PATH/dast.sh" "$BASE_URL" "$MODE" "$ACCEPTED"
